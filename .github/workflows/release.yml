@@ -137,8 +137,11 @@ jobs:
           name: android
           path: android/Splince-*.apk
 
+  # GitHub sometimes has no macOS machine to give. The other packages do not wait for one:
+  # running the failed job again later adds the macOS files to the same release.
   release:
     needs: [image, desktop, android]
+    if: always() && needs.image.result == 'success' && needs.android.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -150,6 +153,10 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          ls files/*.exe files/*.AppImage files/*.deb
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            exec gh release upload "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY" --clobber
+          fi
           options=()
           [[ $GITHUB_REF_NAME != *-* ]] || options+=(--prerelease)
           gh release create "$GITHUB_REF_NAME" files/* \
