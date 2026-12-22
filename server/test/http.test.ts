@@ -54,7 +54,7 @@ test('files survive a round trip and are readable by whoever knows the id', asyn
 })
 
 test('uploads respect every limit and leave nothing behind', async (t) => {
-  const server = await start(t, { MAX_FILE_MB: '6' }, { storageLimitBytes: 8 * 1024 ** 2 })
+  const server = await start(t, { MAX_FILE_MB: '6' }, { registration: 'invite', storageLimitBytes: 8 * 1024 ** 2 })
   const alice = await Client.create(server)
   const create = async (parts: number, bytes: number) => errorOf(await alice.ask('blob.create', { parts, bytes }))
   assert.equal(await create(2, 7 * 1024 ** 2), 'too_large')
@@ -75,6 +75,56 @@ test('uploads respect every limit and leave nothing behind', async (t) => {
   assert.deepEqual(readdirSync(join(server.dir, 'blobs', blob)), [])
   assert.equal((await alice.blob('PUT', `${blob}/0`, Buffer.alloc(100))).status, 200)
   assert.equal(statSync(join(server.dir, 'blobs', blob, '0')).size, 100)
+})
+
+test('with open registration, new accounts share half of the space in small portions', async (t) => {
+  const MB = 1024 ** 2
+  const server = await start(t, {}, { storageLimitBytes: 200 * MB })
+  const create = async (client: Client, bytes: number) =>
+    errorOf(await client.ask('blob.create', { parts: Math.ceil(bytes / LIMITS.partBytes), bytes }))
+  const [regular, fresh, second, third] = [
+    await Client.create(server), await Client.create(server), await Client.create(server), await Client.create(server)]
+  server.db.run("UPDATE devices SET created_day = date('now', '-5 days') WHERE id = ?", regular.id)
+
+  assert.equal(await create(fresh, MB / 2), 'no error')
+  assert.equal(await create(fresh, MB / 2 + 9000), 'rate_limited') // 1 MB: a twentieth, and a tenth of that
+  assert.equal(await create(second, 95 * MB), 'no error') // one larger file is fine
+  assert.equal(await create(third, 10 * MB), 'full')
+  assert.equal(await create(regular, 9 * MB), 'no error')
+  assert.equal(await create(regular, 9 * MB), 'rate_limited')
+})
+
+test('nothing new is stored once messages or the disk reach their limit', async (t) => {
+  const full = await start(t, {}, { registration: 'invite', messageLimitBytes: 1024 ** 2 })
+  const [alice, bob] = [await Client.create(full), await Client.create(full)]
+  const group = await groupOf(alice, bob)
+  const send = async () => errorOf(await alice.ask('group.send', { ...message(group, ''), body: random(200_000) }))
+  const results = []
+  for (let i = 0; i < 8; i++) results.push(await send())
+  assert.equal(results[0], 'no error')
+  assert.equal(results.at(-1), 'full')
+  // Reading and leaving still work, and delivery makes room again.
+  const { events } = await bob.call('sync', {})
+  const cursors = { [group]: events.at(-1)!.seq }
+  await bob.call('ack', { cursors })
+  await alice.call('ack', { cursors })
+  assert.equal(await send(), 'no error')
+
+  const crowded = await start(t, {}, { minFreeBytes: Number.MAX_SAFE_INTEGER })
+  const late = new Client(crowded)
+  assert.equal(errorOf(await late.rpc('register', { identity: late.identity() }, null)), 'full')
+})
+
+test('file transfers together stay below the configured speed', async (t) => {
+  const server = await start(t, { FILE_RATE_MBIT: '16' })
+  const alice = await Client.create(server)
+  const data = Buffer.alloc(1024 ** 2, 7)
+  const { blob } = await alice.call('blob.create', { parts: 1, bytes: data.length })
+  const started = performance.now()
+  assert.equal((await alice.blob('PUT', `${blob}/0`, data)).status, 200)
+  const copies = await Promise.all([0, 1].map(async () => Buffer.from(await (await alice.blob('GET', `${blob}/0`)).arrayBuffer())))
+  assert.ok(copies.every((copy) => copy.equals(data)))
+  assert.ok(performance.now() - started > 1200) // 3 MB at 2 MB per second
 })
 
 test('blob paths cannot leave their directory', async (t) => {

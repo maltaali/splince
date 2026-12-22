@@ -104,10 +104,13 @@ export class App {
     } catch (error) {
       console.warn('splince:', error)
       const reason = error instanceof ActionError ? error.reason : null
+      const code = error instanceof ServerError ? error.code : null
       this.say(
         this.t(
           reason === 'unreachable' ? 'failedUnreachable'
           : reason === 'not_allowed' ? 'notAllowed'
+          : code === 'full' ? 'serverFull'
+          : code === 'rate_limited' ? 'limitReached'
           : error instanceof Offline ? 'noServer'
           : 'actionFailed',
         ),
@@ -647,6 +650,7 @@ export class App {
       if (error.code === 'invite_required') return this.t('inviteNeeded')
       if (error.code === 'registration_closed') return this.t('registrationClosed')
       if (error.code === 'rate_limited') return this.t('tooMany')
+      if (error.code === 'full') return this.t('serverFull')
     }
     return this.t(error instanceof Offline ? 'noServer' : 'actionFailed')
   }

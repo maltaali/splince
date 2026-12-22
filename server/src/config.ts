@@ -13,6 +13,12 @@ export interface Config {
   retentionDays: number
   maxFileBytes: number
   storageLimitBytes: number
+  /** For the whole database: undelivered messages, groups and vaults. */
+  messageLimitBytes: number
+  /** Disk space left to everything else on the machine. */
+  minFreeBytes: number
+  /** All file transfers together. 0 means no limit. */
+  fileBytesPerSecond: number
   trustProxy: 'cloudflare' | 'forwarded' | 'none'
   extraOrigins: string[]
   stunUrls: string[]
@@ -93,6 +99,9 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     retentionDays: number('RETENTION_DAYS', 30, 1, 3650),
     maxFileBytes: number('MAX_FILE_MB', 200, 1, 100_000) * 1024 ** 2,
     storageLimitBytes: number('STORAGE_LIMIT_GB', 20, 1, 1_000_000) * 1024 ** 3,
+    messageLimitBytes: number('MESSAGE_LIMIT_GB', 5, 1, 1_000_000) * 1024 ** 3,
+    minFreeBytes: number('MIN_FREE_GB', 2, 0, 1_000_000) * 1024 ** 3,
+    fileBytesPerSecond: (number('FILE_RATE_MBIT', 0, 0, 1_000_000) * 1_000_000) / 8,
     trustProxy: choice('TRUST_PROXY', ['none', 'cloudflare', 'forwarded']),
     extraOrigins: matching('EXTRA_ORIGINS', list('EXTRA_ORIGINS'), /^[a-z][a-z0-9+.-]*:\/\/[^\s/]+$/, 'an origin such as https://example.org'),
     stunUrls,

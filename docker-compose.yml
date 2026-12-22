@@ -27,6 +27,9 @@ services:
       - RETENTION_DAYS
       - MAX_FILE_MB
       - STORAGE_LIMIT_GB
+      - MESSAGE_LIMIT_GB
+      - MIN_FREE_GB
+      - FILE_RATE_MBIT
       - TRUST_PROXY
       - STUN_URLS
       - TURN_URLS

@@ -42,7 +42,8 @@ Messages are deleted from the server once every device has them, or after `RETEN
 - **Pictures and videos are cleaned, files are not.** Pictures are re-encoded and MP4 and MOV videos lose place, device and time.
   Anything sent as a file, and formats the browser cannot open, is sent unchanged.
 - **Push services** (Google, Apple, Mozilla) learn that a device was woken and when. The push contains nothing else.
-- **Open registration** lets anyone use up the server's storage in time. Choose invitation codes for a private server.
+- **Open registration** lets strangers use the server. [Limits](self-hosting.md#open-registration) keep them from filling the disk, but somebody
+  determined can still use up the room meant for new accounts. Choose invitation codes for a private server.
 
 ## For operators
 

@@ -181,6 +181,12 @@ export class Db {
     }
   }
 
+  /** Bytes in use, without free pages. */
+  size(): number {
+    const pragma = (name: string) => Object.values(this.get<Record<string, number>>(`PRAGMA ${name}`)!)[0]!
+    return (pragma('page_count') - pragma('freelist_count')) * pragma('page_size')
+  }
+
   /** Folds the write-ahead log into the database, so that deleted data is gone from there too. */
   checkpoint(): void {
     this.#sqlite.exec('PRAGMA wal_checkpoint(TRUNCATE)')

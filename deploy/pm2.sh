@@ -16,6 +16,7 @@ Usage: deploy/pm2.sh <command>
   update           Back up, fetch the latest version, build and restart
   backup [dir]     Write one archive with all data and settings (default: backups/)
   restore <file>   Replace all data with the contents of a backup
+  close <id>       Close the account with this Splince ID for good
 EOF
 }
 
@@ -143,10 +144,20 @@ cmd_restore() {
   echo "Restored."
 }
 
+cmd_close() {
+  check_tools
+  local id=${1:-} answer
+  [[ -n $id && -f data/splince.db ]] || die "Usage: deploy/pm2.sh close <Splince ID, in quotes if it has spaces>"
+  read -r -p "This deletes the account and cannot be undone. Continue? [y/N] " answer
+  [[ $answer == [yY] ]] || die "Cancelled. Nothing was changed."
+  "$NODE" --env-file=.env server/src/main.ts close-account "$id"
+}
+
 case ${1:-} in
   setup) cmd_setup ;;
   update) cmd_update ;;
   backup) cmd_backup "${2:-}" ;;
   restore) cmd_restore "${2:-}" ;;
+  close) cmd_close "${2:-}" ;;
   *) usage ;;
 esac

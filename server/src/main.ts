@@ -1,17 +1,29 @@
 import { resolve } from 'node:path'
+import { Accounts } from './accounts.ts'
 import { loadConfig } from './config.ts'
-import { backup } from './db.ts'
+import { backup, Db } from './db.ts'
+import { Groups } from './groups.ts'
 import { startServer } from './server.ts'
 
 // Everything written from here on, database and uploads alike, is for this user only.
 process.umask(0o077)
 
-const [command, file] = process.argv.slice(2)
+const [command, argument] = process.argv.slice(2)
 try {
   const config = loadConfig(process.env)
-  if (command === 'backup' && file) backup(config.dataDir, resolve(file))
+  if (command === 'backup' && argument) backup(config.dataDir, resolve(argument))
+  else if (command === 'close-account' && argument) closeAccount(argument.replace(/[\s-]/g, '').toUpperCase())
   else if (command === undefined) await serve()
-  else fail('Usage: main.ts [backup <file>]')
+  else fail('Usage: main.ts [backup <file> | close-account <Splince ID>]')
+
+  /** Works while the server runs, which disconnects the account within a minute. */
+  function closeAccount(id: string): void {
+    const db = new Db(config.dataDir)
+    const closed = new Accounts(config, db, new Groups(db)).close(id)
+    db.close()
+    if (!closed) fail('There is no account with this ID on this server.')
+    console.log('The account is closed.')
+  }
 
   async function serve(): Promise<void> {
     const server = await startServer(config)

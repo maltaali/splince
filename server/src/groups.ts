@@ -66,6 +66,12 @@ export class Groups {
     })
   }
 
+  /** What replacing the group info by one of `length` bytes adds to the database. */
+  infoGrowth(group: string, length: number): number {
+    const row = this.#db.get<{ length: number }>('SELECT length(info) AS length FROM groups WHERE id = ?', group)
+    return Math.max(0, length - (row?.length ?? 0))
+  }
+
   info(group: string): Result<'group.info'> {
     const row = this.#db.get<{ info: Uint8Array; last_commit: number }>('SELECT info, last_commit FROM groups WHERE id = ?', group)
     if (!row) throw new ApiError('forbidden')

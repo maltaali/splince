@@ -14,13 +14,16 @@ import { random } from '../src/core/bytes.ts'
 
 initSync({ module: readFileSync(new URL('../src/core/mls/pkg/mls_bg.wasm', import.meta.url)) })
 
+/** With open registration one address could not make as many accounts as the tests need. */
+export const INVITE = 'test'
+
 export async function startServer(env: Record<string, string> = {}) {
   const data = mkdtempSync(join(tmpdir(), 'splince-'))
   const port = 20_000 + Math.floor(Math.random() * 20_000)
   const origin = `http://127.0.0.1:${port}`
   const child: ChildProcess = spawn(
     process.execPath, [new URL('../../server/src/main.ts', import.meta.url).pathname],
-    { env: { ...process.env, PORT: `${port}`, DATA_DIR: data, PUBLIC_URL: origin, ...env }, stdio: ['ignore', 'ignore', 'inherit'] },
+    { env: { ...process.env, PORT: `${port}`, DATA_DIR: data, PUBLIC_URL: origin, REGISTRATION: 'invite', INVITE_CODE: INVITE, ...env }, stdio: ['ignore', 'ignore', 'inherit'] },
   )
   for (let i = 0; ; i++) {
     if (await fetch(`${origin}/api/health`).then((r) => r.ok, () => false)) break
@@ -65,7 +68,7 @@ export class Client {
     const secrets = createSecrets(phrase)
     client.net = new Network(origin)
     client.net.authenticate(secrets)
-    const { created } = await client.net.call('register', { identity: identityOf(secrets) })
+    const { created } = await client.net.call('register', { identity: identityOf(secrets), invite: INVITE })
     const vessel = await Vessel.open(`test-${counter++}`)
     client.db = await Database.open(vessel.db, random(32))
     client.engine = new Engine(secrets, client.db, client.net)

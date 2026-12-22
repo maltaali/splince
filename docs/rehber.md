@@ -130,6 +130,11 @@ değilse `pm2 startup` çalıştırıp yazdığı komutu uygula.
 | `./deploy/pm2.sh update` | Yedek alır, yeni sürümü indirir ve ona geçer |
 | `./deploy/pm2.sh backup` | Yedek alır |
 | `./deploy/pm2.sh restore backups/dosya-adı.tar.gz` | Yedeği geri yükler |
+| `./deploy/pm2.sh close "Splince kimliği"` | Kötüye kullanan bir hesabı kalıcı olarak kapatır |
+
+**Kimler kaydolabilir?** `.env` dosyasındaki `REGISTRATION` belirler: `invite` (davet kodu olanlar), `open` (herkes) ya da `closed` (hiç kimse).
+Değiştirdikten sonra `pm2 restart splince` çalıştır. Herkese açarken `MIN_FREE_GB` (diskte her zaman boş kalacak yer) ve
+`FILE_RATE_MBIT` (dosyaların kullanabileceği en yüksek hız) değerlerini de ayarla; sınırlar [self-hosting.md](self-hosting.md#open-registration) dosyasında.
 
 `pm2 scale` veya cluster modu kullanma: Splince tek süreç olarak çalışmalıdır.
 

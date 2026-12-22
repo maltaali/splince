@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { signedStrings } from '../../shared/protocol.ts'
 import { Client, Key, b64, errorOf, groupOf, idOf, message, now, ok, random, start } from './harness.ts'
@@ -249,4 +251,39 @@ test('unused devices expire, and an account survives them as long as its vault',
   age(366)
   await server.housekeeping()
   assert.equal(server.db.all('SELECT 1 FROM accounts').length, 0)
+})
+
+test('one address or many: open registration has a limit for each', async (t) => {
+  const server = await start(t)
+  const attempt = async (from: number) => {
+    const client = new Client(server)
+    client.headers['x-forwarded-for'] = `10.9.${from >> 8}.${from & 255}`
+    return errorOf(await client.rpc('register', { identity: client.identity() }, null))
+  }
+  const same = []
+  for (let i = 0; i < 11; i++) same.push(await attempt(0))
+  assert.deepEqual(same, [...Array(10).fill('no error'), 'rate_limited'])
+  const others = []
+  for (let i = 1; i <= 295; i++) others.push(await attempt(i))
+  assert.equal(others.filter((error) => error === 'no error').length, 290)
+  assert.equal(others.at(-1), 'rate_limited')
+})
+
+test('the operator can close an account while the server runs', async (t) => {
+  const server = await start(t)
+  const [alice, bob] = [await Client.create(server), await Client.create(server)]
+  const group = await groupOf(alice, bob)
+  const close = (id: string) => spawnSync(process.execPath, [join(import.meta.dirname, '../src/main.ts'), 'close-account', id], {
+    env: { DATA_DIR: server.dir }, encoding: 'utf8',
+  })
+  assert.equal(close(random()).status, 1)
+  const spelled = bob.accountId.toLowerCase().replace(/(.{5})/g, '$1 ')
+  assert.equal(close(spelled).status, 0)
+  await server.housekeeping()
+  await bob.next('revoked')
+  assert.equal(errorOf(await bob.rpc('sync')), 'unauthorized')
+  assert.equal(errorOf(await bob.rpc('register', { identity: bob.identity() }, null)), 'forbidden')
+  const laptop = new Client(server, bob.account)
+  assert.equal(errorOf(await laptop.rpc('register', { identity: laptop.identity() }, null)), 'forbidden')
+  await alice.call('group.send', message(group, 'still here'))
 })

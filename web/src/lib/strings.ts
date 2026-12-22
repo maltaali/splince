@@ -29,6 +29,8 @@ export const strings = {
   serverHint: ['Address of the Splince server you want to use', 'Kullanmak istediğin Splince sunucusunun adresi'],
   noServer: ['The server can’t be reached. Check your connection and try again.', 'Sunucuya ulaşılamıyor. Bağlantını kontrol edip yeniden dene.'],
   tooMany: ['Too many attempts. Please try again in a few minutes.', 'Çok fazla deneme yapıldı. Birkaç dakika sonra yeniden dene.'],
+  serverFull: ['The server has no room left right now. Try again later.', 'Sunucuda şu anda yer kalmadı. Daha sonra yeniden dene.'],
+  limitReached: ['You have reached this server’s limit. Try again later.', 'Bu sunucunun sınırına ulaştın. Daha sonra yeniden dene.'],
   // Lock
   locked: ['Splince is locked', 'Splince kilitli'],
   passphrase: ['Passphrase', 'Parola'],

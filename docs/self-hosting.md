@@ -93,9 +93,30 @@ All settings are in `.env`, with a comment for each. Apply changes with `./splin
 
 - `invite`: only people who enter the `INVITE_CODE`. Recommended for families, teams and friends.
 - `open`: anyone who knows the address.
+  See [open registration](#open-registration) first.
 - `closed`: nobody. Existing accounts keep working and can still add devices.
 
 To replace a code that has spread too far, change `INVITE_CODE` and run `./splincectl start`.
+
+### Open registration
+
+Anyone can then make any number of accounts, so Splince limits what each can take:
+
+| | Limit |
+| --- | --- |
+| New accounts | 10 per address, then one every ten minutes; 300 on the whole server, then one every two minutes |
+| Files | One account gets a twentieth of `STORAGE_LIMIT_GB`, and the same again over `RETENTION_DAYS` |
+| Accounts younger than three days | A tenth of that, and only while less than half of the space is used |
+
+Raise `STORAGE_LIMIT_GB` if people run into the second one. Two settings matter if other things run on the same machine:
+`MIN_FREE_GB` is the disk space Splince never touches, `FILE_RATE_MBIT` is the most that file transfers may use of your connection.
+
+`./splincectl close "<Splince ID>"` (with PM2 `deploy/pm2.sh close`) deletes an account and keeps that identity out. Nothing stops the same person
+from making another one. Messages and files already sent expire as usual.
+
+These limits make abuse slow and keep it from harming the machine; they do not make it impossible. Somebody with many
+addresses can still use up the room for new accounts. You also cannot see what is being shared. Find out what the law where you live
+expects from people who run a public service.
 
 ## Calls
 

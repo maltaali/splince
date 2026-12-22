@@ -18,11 +18,13 @@ export interface Session {
 const CLOCK_SKEW = 300
 /** Days after which an unused device is signed out. */
 const DEVICE_DAYS = 180
+/** Days in which an account counts as new. */
+const NEW_DAYS = 3
 /** Days a vault outlives its last use. The recovery phrase is worthless without it. */
 const VAULT_DAYS = 365
 
 const sha256 = (value: string) => createHash('sha256').update(value, 'utf8').digest()
-const tombstone = (device: string) => sha256(`splince-tombstone-v1\n${device}`)
+const tombstone = (id: string) => sha256(`splince-tombstone-v1\n${id}`)
 const signature = bytes(64, 64)
 
 /** Accounts, their devices and proof of who is calling. */
@@ -45,7 +47,7 @@ export class Accounts {
     const account = deriveId('account', accountKey)
     const device = deriveId('device', deviceKey)
     return db.transaction(() => {
-      if (db.get('SELECT 1 FROM tombstones WHERE hash = ?', tombstone(device))) throw new ApiError('forbidden')
+      if (db.get('SELECT 1 FROM tombstones WHERE hash IN (?, ?)', tombstone(device), tombstone(account))) throw new ApiError('forbidden')
       const existing = db.get<{ account: string }>('SELECT account FROM devices WHERE id = ?', device)
       if (existing) {
         if (existing.account !== account) throw new ApiError('forbidden')
@@ -98,6 +100,21 @@ export class Accounts {
     })
   }
 
+  has(device: string): boolean {
+    return Boolean(this.#db.get('SELECT 1 FROM devices WHERE id = ?', device))
+  }
+
+  exists(key: Buffer): boolean {
+    return Boolean(this.#db.get('SELECT 1 FROM accounts WHERE key = ?', key))
+  }
+
+  /** Anyone can make accounts where registration is open, so the first days count for less. */
+  isNewcomer(account: string): boolean {
+    if (this.#config.registration !== 'open') return false
+    const { first } = this.#db.get<{ first: string | null }>('SELECT min(created_day) AS first FROM devices WHERE account = ?', account)!
+    return first === null || first > day(NEW_DAYS)
+  }
+
   devices(account: string): string[] {
     return this.#db.all<{ id: string }>('SELECT id FROM devices WHERE account = ?', account).map(({ id }) => id)
   }
@@ -140,11 +157,23 @@ export class Accounts {
     const row = this.#db.get<{ key: Uint8Array }>('SELECT key FROM accounts WHERE id = ?', account)
     const message = signedStrings.accountDeletion(this.#host(requestHost), account, expires)
     if (!row || !withinLifetime(expires) || !verifySignature(row.key, message, signed)) throw new ApiError('unauthorized')
-    this.#db.transaction(() => {
-      this.devices(account).forEach((device) => this.#deleteDevice(device))
-      this.#db.run('DELETE FROM accounts WHERE id = ?', account) // Cascades to the vault and pending uploads.
-    })
+    this.#db.transaction(() => this.#delete(account))
     this.#db.checkpoint()
+  }
+
+  #delete(account: string): void {
+    this.devices(account).forEach((device) => this.#deleteDevice(device))
+    this.#db.run('DELETE FROM accounts WHERE id = ?', account) // Cascades to the vault and pending uploads.
+  }
+
+  /** The operator's decision: deletes the account and keeps its identity from registering again. */
+  close(account: string): boolean {
+    return this.#db.transaction(() => {
+      if (!this.#db.get('SELECT 1 FROM accounts WHERE id = ?', account)) return false
+      this.#delete(account)
+      this.#db.run('INSERT INTO tombstones (hash) VALUES (?) ON CONFLICT DO NOTHING', tombstone(account))
+      return true
+    })
   }
 
   /** Housekeeping. Devices that expire this way may register again. */

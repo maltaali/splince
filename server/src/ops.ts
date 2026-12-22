@@ -9,11 +9,12 @@ import type { Db } from './db.ts'
 import { ApiError } from './errors.ts'
 import type { Groups } from './groups.ts'
 import { iceServers } from './ice.ts'
-import { requestCost, UPLOAD_BURST } from './limits.ts'
+import { OPEN_REGISTER, requestCost, storageAllowance } from './limits.ts'
 import type { RateLimiter } from './limits.ts'
 import type { Pusher } from './push.ts'
 import { Connection } from './realtime.ts'
 import type { Caller, Dispatch, Hub } from './realtime.ts'
+import type { Storage } from './storage.ts'
 import { array, boolean, bytes, derivedId, entries, integer, nullable, object, oneOf, optional, random128, string } from './validate.ts'
 import type { Fields, Shape, Validator } from './validate.ts'
 
@@ -26,6 +27,7 @@ export interface Services {
   pusher: Pusher
   blobs: Blobs
   limits: RateLimiter
+  storage: Storage
 }
 
 const MAILBOX_MS = 10 * 60_000
@@ -58,13 +60,20 @@ const keyPackage = bytes(LIMITS.keyPackageBytes)
 /** Long enough to be unguessable, whatever encoding the client prefers. */
 const token = string(/^[\w-]{16,64}$/)
 
-export function createDispatch({ config, db, accounts, groups, hub, pusher, blobs, limits }: Services): Dispatch {
+export function createDispatch({ config, db, accounts, groups, hub, pusher, blobs, limits, storage }: Services): Dispatch {
   const mailboxes = new Map<string, Buffer>()
 
   /** Only a live connection can be looked at or take part in a call. */
   const requireConnection = (caller: Caller): Connection => {
     if (caller instanceof Connection) return caller
     throw new ApiError('bad_request')
+  }
+
+  /** Takes `bytes` from what an account may add to groups, the only part that no count bounds. */
+  const store = (account: string, bytes: number) => {
+    const newcomer = accounts.isNewcomer(account)
+    storage.requireMessages(newcomer)
+    limits.spend('stored', account, bytes, storageAllowance(config, newcomer).stored)
   }
 
   const publicOps: { [O in OpenOp]: Op<O, [Caller]> } = {
@@ -85,7 +94,12 @@ export function createDispatch({ config, db, accounts, groups, hub, pusher, blob
         invite: optional(string(/^.{0,200}$/)),
       },
       ({ identity, invite }, { address }) => {
-        limits.spend('register', address)
+        const isOpen = config.registration === 'open'
+        limits.spend('register', address, 1, isOpen ? OPEN_REGISTER : undefined)
+        if (!accounts.exists(identity.accountKey)) {
+          storage.requireMessages(isOpen)
+          if (isOpen) limits.spend('accounts', '')
+        }
         return accounts.register(identity.accountKey, identity.deviceKey, identity.certificate, invite)
       }),
 
@@ -124,7 +138,8 @@ export function createDispatch({ config, db, accounts, groups, hub, pusher, blob
 
     'keys.upload': signedIn(
       { packages: array(keyPackage, LIMITS.keyPackagesPerDevice), lastResort: optional(keyPackage) },
-      ({ packages, lastResort }, { device }) => db.transaction(() => {
+      ({ packages, lastResort }, { account, device }) => db.transaction(() => {
+        storage.requireMessages(accounts.isNewcomer(account))
         for (const item of packages) db.run('INSERT INTO key_packages (device, body) VALUES (?, ?)', device, item)
         // Beyond the limit the oldest go, since they expire first.
         db.run(
@@ -154,6 +169,7 @@ export function createDispatch({ config, db, accounts, groups, hub, pusher, blob
 
     'group.create': signedIn({ group, info: state }, ({ group, info }, { account, device }) => {
       limits.spend('createGroup', account)
+      store(account, info.length)
       groups.create(group, device, info)
       return {}
     }),
@@ -169,7 +185,8 @@ export function createDispatch({ config, db, accounts, groups, hub, pusher, blob
       },
       (commit, { account, device }) => {
         const { group, add = [], remove = [] } = commit
-        limits.spend('stored', account, add.reduce((sum, { welcome }) => sum + welcome.length, commit.body.length))
+        const welcomes = add.reduce((sum, { welcome }) => sum + welcome.length, 0)
+        store(account, commit.body.length + welcomes + groups.infoGrowth(group, commit.info.length))
         const own = accounts.devices(account)
         limits.spend('invite', account, add.filter((member) => !own.includes(member.device)).length)
         const leaving = remove.filter((member) => groups.has(group, member))
@@ -187,7 +204,7 @@ export function createDispatch({ config, db, accounts, groups, hub, pusher, blob
     'group.send': signedIn(
       { group, body, nonce: token, notify: optional(oneOf('message', 'call')) },
       ({ group, body, nonce, notify }, { account, device }) => {
-        limits.spend('stored', account, body.length)
+        store(account, body.length)
         if (notify === 'call') limits.spend('ring', account)
         const { event, repeated } = groups.send(group, device, body, nonce)
         if (!repeated) {
@@ -203,7 +220,7 @@ export function createDispatch({ config, db, accounts, groups, hub, pusher, blob
     }),
 
     'group.join': signedIn({ group, after: seq, body, info: state }, (commit, { account, device }) => {
-      limits.spend('stored', account, commit.body.length)
+      store(account, commit.body.length + groups.infoGrowth(commit.group, commit.info.length))
       const event = groups.join(device, account, commit)
       hub.broadcast(commit.group, { ev: 'event', event })
       hub.announceRoom(commit.group, device)
@@ -254,6 +271,7 @@ export function createDispatch({ config, db, accounts, groups, hub, pusher, blob
     }),
 
     'vault.put': signedIn({ rev: seq, body: state }, ({ rev, body }, { account, device }) => {
+      storage.requireMessages(accounts.isNewcomer(account))
       const written = rev === 0
         ? db.run('INSERT INTO vaults (account, rev, body) VALUES (?, 1, ?) ON CONFLICT DO NOTHING', account, body)
         : db.run('UPDATE vaults SET rev = rev + 1, body = ? WHERE account = ? AND rev = ?', body, account, rev)
@@ -294,8 +312,11 @@ export function createDispatch({ config, db, accounts, groups, hub, pusher, blob
     }),
 
     'blob.create': signedIn({ parts: integer(1, 100_000), bytes: integer(1) }, ({ parts, bytes }, { account }) => {
-      limits.spend('uploaded', account, Math.min(bytes, UPLOAD_BURST))
-      return blobs.create(account, parts, bytes)
+      const newcomer = accounts.isNewcomer(account)
+      const { uploaded } = storageAllowance(config, newcomer)
+      // A single file larger than the whole allowance is still possible.
+      limits.spend('uploaded', account, Math.min(bytes, uploaded[0]), uploaded)
+      return blobs.create(account, parts, bytes, newcomer)
     }),
 
     'account.delete': signedIn({ expires: integer(0), signature }, ({ expires, signature }, { account }, { host }) => {

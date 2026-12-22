@@ -10,6 +10,7 @@ import { RateLimiter } from './limits.ts'
 import { createDispatch } from './ops.ts'
 import { Pusher } from './push.ts'
 import { Hub } from './realtime.ts'
+import { Storage } from './storage.ts'
 
 const HOUSEKEEPING_MS = 3600_000
 const SWEEP_MS = 60_000
@@ -30,13 +31,20 @@ export async function startServer(config: Config): Promise<RunningServer> {
   const accounts = new Accounts(config, db, groups)
   const hub = new Hub(groups)
   const pusher = new Pusher(config, db, hub)
-  const blobs = new Blobs(config, db)
+  const storage = new Storage(config, db)
+  const blobs = new Blobs(config, db, storage)
   const limits = new RateLimiter()
-  const dispatch = createDispatch({ config, db, accounts, groups, hub, pusher, blobs, limits })
-  const http = createHttpServer({ config, accounts, blobs, hub, limits, dispatch })
+  const dispatch = createDispatch({ config, db, accounts, groups, hub, pusher, blobs, limits, storage })
+  const http = createHttpServer({ config, accounts, blobs, hub, limits, storage, dispatch })
+
+  /** `close-account` runs in a process of its own, which cannot reach these connections. */
+  const dropClosed = () => {
+    for (const { device } of hub.sessions()) if (!accounts.has(device)) hub.revoke(device)
+  }
 
   const housekeeping = async () => {
     // A device that stays connected for months never signs in again but is still in use.
+    dropClosed()
     hub.sessions().forEach((session) => accounts.touch(session))
     accounts.expire()
     groups.expire(config.retentionDays)
@@ -45,7 +53,10 @@ export async function startServer(config: Config): Promise<RunningServer> {
   }
   await housekeeping()
   const timers = [
-    setInterval(() => limits.sweep(), SWEEP_MS),
+    setInterval(() => {
+      limits.sweep()
+      dropClosed()
+    }, SWEEP_MS),
     setInterval(() => {
       housekeeping().catch((error: unknown) => console.error('Housekeeping failed:', error))
     }, HOUSEKEEPING_MS),

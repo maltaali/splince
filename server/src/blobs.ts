@@ -11,6 +11,7 @@ import type { Config } from './config.ts'
 import { DAY, day } from './db.ts'
 import type { Db } from './db.ts'
 import { ApiError } from './errors.ts'
+import type { Storage } from './storage.ts'
 
 /** Room for what encryption adds to each part. */
 const PART_OVERHEAD = 1024
@@ -30,21 +31,23 @@ interface BlobRow {
 export class Blobs {
   readonly #config: Config
   readonly #db: Db
+  readonly #storage: Storage
   readonly #dir: string
 
-  constructor(config: Config, db: Db) {
+  constructor(config: Config, db: Db, storage: Storage) {
     this.#config = config
     this.#db = db
+    this.#storage = storage
     this.#dir = join(config.dataDir, 'blobs')
   }
 
-  create(account: string, parts: number, bytes: number): Result<'blob.create'> {
+  create(account: string, parts: number, bytes: number, newcomer: boolean): Result<'blob.create'> {
     // Clients pad files by up to 12 % to hide their exact size; the limit is meant for the file itself.
     if (bytes > this.#config.maxFileBytes * 1.125 + parts * PART_OVERHEAD) throw new ApiError('too_large')
     if (bytes < parts || bytes > parts * MAX_PART) throw new ApiError('bad_request')
-    const { used } = this.#db.get<{ used: number }>('SELECT coalesce(sum(bytes), 0) AS used FROM blobs')!
     const { pending } = this.#db.get<{ pending: number }>('SELECT count(*) AS pending FROM blobs WHERE uploader = ?', account)!
-    if (used + bytes > this.#config.storageLimitBytes || pending >= PENDING_PER_ACCOUNT) throw new ApiError('full')
+    if (pending >= PENDING_PER_ACCOUNT) throw new ApiError('full')
+    this.#storage.requireFiles(bytes, newcomer)
 
     const blob = randomBytes(16).toString('base64url')
     this.#db.run('INSERT INTO blobs (id, parts, bytes, created_day, uploader) VALUES (?, ?, ?, ?, ?)', blob, parts, bytes, day(), account)
@@ -63,6 +66,7 @@ export class Blobs {
     if (uploader === null) return
     if (uploader !== account) throw new ApiError('forbidden')
     if (length !== undefined && length > MAX_PART) throw new ApiError('too_large')
+    this.#storage.requireDisk(MAX_PART) // Again: other programs use the disk as well.
 
     const temporary = join(this.#dir, blob, `${part}.${randomBytes(8).toString('hex')}.tmp`)
     let size = 0
@@ -70,6 +74,7 @@ export class Blobs {
     try {
       await pipeline(
         source,
+        this.#storage.paced,
         async function* (chunks: AsyncIterable<Buffer>) {
           for await (const chunk of chunks) {
             size += chunk.length

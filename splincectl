@@ -22,6 +22,7 @@ Usage: ./splincectl <command>
                    (--build: build from this folder instead)
   backup [dir]     Write one archive with all data and settings (default: backups/)
   restore <file>   Replace all data with the contents of a backup
+  close <id>       Close the account with this Splince ID for good
   doctor           Check the installation and explain what is wrong
 EOF
 }
@@ -459,6 +460,14 @@ check_public() {
   fi
 }
 
+cmd_close() {
+  require_setup
+  local id=${1:-}
+  [[ $id =~ ^[0-9A-Za-z\ -]+$ ]] || die "Usage: ./splincectl close <Splince ID, in quotes if it has spaces>"
+  confirm "This deletes the account and cannot be undone. Continue?" || die "Cancelled. Nothing was changed."
+  in_data "node server/src/main.ts close-account '$id'"
+}
+
 cmd_doctor() {
   require_docker
   pass "Docker is running"
@@ -512,7 +521,7 @@ cmd_doctor() {
 command=${1:-help}
 [[ $# -eq 0 ]] || shift
 case $command in
-  setup | start | stop | status | logs | update | backup | restore | doctor) "cmd_$command" "$@" ;;
+  setup | start | stop | status | logs | update | backup | restore | close | doctor) "cmd_$command" "$@" ;;
   help | -h | --help) usage ;;
   *)
     usage >&2

@@ -33,9 +33,9 @@ const STATUS: Record<ErrorCode, number> = {
   internal: 500,
 }
 
-type HttpServices = Pick<Services, 'config' | 'accounts' | 'blobs' | 'hub' | 'limits'> & { dispatch: Dispatch }
+type HttpServices = Pick<Services, 'config' | 'accounts' | 'blobs' | 'hub' | 'limits' | 'storage'> & { dispatch: Dispatch }
 
-export function createHttpServer({ config, accounts, blobs, hub, limits, dispatch }: HttpServices): Server {
+export function createHttpServer({ config, accounts, blobs, hub, limits, storage, dispatch }: HttpServices): Server {
   const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_REQUEST, perMessageDeflate: false, clientTracking: false })
 
   const server = createServer((req, res) => {
@@ -105,7 +105,7 @@ export function createHttpServer({ config, accounts, blobs, hub, limits, dispatc
       'content-length': size,
       'cache-control': `private, max-age=${config.retentionDays * 86_400}, immutable`,
     })
-    await pipeline(open(), res)
+    await pipeline(open(), storage.paced, res)
   }
 
   function signIn(req: IncomingMessage, address: string, host: string) {
