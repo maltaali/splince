@@ -13,3 +13,5 @@ web/playwright-report/
 *.jks
 *.keystore
 .claude/
+data.new/
+data.old-*/

@@ -64,6 +64,24 @@ front of the server: the apps could not connect.
 It tests the public address, live connections and whether the page arrives unmodified, and tells you what to
 fix. Then open your address and create the first account.
 
+## Without Docker: PM2
+
+For a machine that already runs its apps with [PM2](https://pm2.keymetrics.io/). You need Node.js 24 or newer.
+
+```sh
+git clone https://github.com/maltaali/splince.git
+cd splince
+deploy/pm2.sh setup
+```
+
+Then route your domain to `http://localhost:8080`, or the port you chose, in your tunnel or reverse proxy. For a proxy other than Cloudflare,
+set `TRUST_PROXY=forwarded` in `.env`. Data is in `data/`. `deploy/pm2.sh update`, `backup` and `restore` replace the commands of
+`splincectl`, and archives work with both. After editing `.env`, run `deploy/pm2.sh setup` again; it asks nothing twice.
+
+If other apps need an older Node.js, install a second version and put `SPLINCE_NODE=/path/to/node` in front of the commands. `npm`
+must then come from that version too. Never start more than one instance: connections live in the memory of the process.
+PM2 gives you less isolation than the container, which cannot write anywhere but its data volume.
+
 ## Settings
 
 All settings are in `.env`, with a comment for each. Apply changes with `./splincectl start`. You can also run

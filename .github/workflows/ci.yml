@@ -27,7 +27,7 @@ jobs:
       - run: npm run build
       - run: npx -w web playwright install --with-deps chromium
       - run: npm run test:e2e
-      - run: shellcheck --severity=warning splincectl
+      - run: shellcheck --severity=warning splincectl deploy/pm2.sh
 
   # The committed WebAssembly module must still build from its source and pass the client's tests.
   wasm:

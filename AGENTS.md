@@ -14,7 +14,7 @@ Everything needed to continue without knowing the project's history.
 | `web/src/ui` | Svelte 5 components. `Root.svelte` is the shell. |
 | `web/src/sw.ts` | Service worker: offline use and push. |
 | `desktop`, `android` | Shells around the client. |
-| `splincectl`, `docker-compose.yml`, `deploy` | Operating a server. |
+| `splincectl`, `docker-compose.yml`, `deploy` | Operating a server with Docker; `deploy/pm2.sh` does the same with PM2. |
 
 Background: [architecture](docs/architecture.md), [security](docs/security.md), [design](docs/design.md),
 [moving parts to Rust](docs/rust.md).

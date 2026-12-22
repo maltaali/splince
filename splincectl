@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Manages a Splince server that runs with Docker Compose.
 set -euo pipefail
+# In some languages, Turkish for one, ranges such as [A-Z] do not cover all Latin letters.
+export LC_ALL=C
 
 ROOT=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)
 ENV_FILE=$ROOT/.env

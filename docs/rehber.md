@@ -3,7 +3,7 @@
 Kısa yol haritası: kodu GitHub'a gönder → homeserver'da kur → güncelleme gelince iki komut.
 
 > Docker kurulumu, yedek alma, geri yükleme ve Android derlemesi GitHub'daki otomatik testlerde deneniyor.
-> Cloudflare bağlantısı ve gerçek telefonlar ilk kurulumda denenmeli. Takıldığın yerde `./splincectl doctor` sorunu söyler.
+> Cloudflare bağlantısı ve gerçek telefonlar ilk kurulumda denenmeli. PM2 kurulumu, yedek ve güncelleme elle denendi.
 
 ## 0. Kendi bilgisayarında denemek
 
@@ -35,7 +35,7 @@ Node.js 24 veya üstü yeterli, Docker gerekmez. Komutları proje klasöründe �
 | `crates/` | Şifreleme çekirdeği (Rust) |
 | `desktop/`, `android/` | Masaüstü ve Android kabukları |
 | `docs/`, `README.md`, `AGENTS.md` | Belgeler |
-| `scripts/`, `deploy/`, `.github/`, `splincectl`, `Dockerfile`, `docker-compose.yml`, `.env.example` | Geliştirme, kurulum ve yayınlama |
+| `scripts/`, `deploy/`, `.github/`, `splincectl`, `Dockerfile`, `docker-compose.yml`, `ecosystem.config.cjs`, `.env.example` | Geliştirme, kurulum ve yayınlama |
 | `package.json`, `package-lock.json` | Kullanılan paketlerin listesi |
 
 **Kendiliğinden oluşanlar: silebilirsin.** GitHub'a gitmezler, komutlar yeniden oluşturur.
@@ -48,14 +48,14 @@ Node.js 24 veya üstü yeterli, Docker gerekmez. Komutları proje klasöründe �
 | `crates/mls/target/` | `npm run build:mls` |
 
 **Yerel test verisi:** `data/`. Yalnızca `npm start` veya `npm run dev` çalıştırınca oluşur ve denemedeki sunucunun verisidir.
-Bu klasörün olması, burada yerel test yapıldığını gösterir. Gerçek kullanıcıların verisi burada değil, homeserver'da Docker'ın içindedir.
+Bu klasörün olması, burada yerel test yapıldığını gösterir. Homeserver'da ise aynı klasör gerçek veridir, **orada silme**.
 Mesajların okunabilir hâli `data/` içinde de yoktur; o, tarayıcının veya masaüstü uygulamasının kendi deposundadır.
 
 **Git'e girmeyen ama kaybedilmemesi gerekenler.** Bunların yedeğini sen tutmalısın:
 
 | Ne | Kaybolursa |
 | --- | --- |
-| Homeserver'daki `.env` ve `backups/` | Sunucu ayarları ve verileri geri gelmez |
+| Homeserver'daki `.env`, `data/` ve `backups/` | Sunucu ayarları ve verileri geri gelmez |
 | Android anahtar dosyası (`.jks`) ve parolası | Kurulu APK'ların üzerine güncelleme yüklenemez |
 | Kendi 12 kelimen | Cihazını da kaybedersen kimliğin geri gelmez |
 
@@ -103,30 +103,55 @@ GitHub'da **Actions** sekmesi Docker imajını ve masaüstü uygulamalarını ha
 
 ## 2. Homeserver'a kurulum
 
-Gerekenler: Docker kurulu bir Linux makine ve Cloudflare'deki alan adın. Projeyi elle kopyalamana gerek yok:
+İki yol var, **birini** seç. Diğer uygulamaların PM2 ile çalışıyorsa PM2 daha tanıdık gelir. Docker daha yalıtılmıştır.
+
+### PM2 ile
+
+Node.js 24 veya üstü gerekir (`node -v`).
 
 ```sh
 git clone https://github.com/maltaali/splince.git
 cd splince
-./splincectl setup
+./deploy/pm2.sh setup
 ```
 
-Kurulum birkaç soru sorar (alan adı: `splince.maltasphere.com`) ve Cloudflare Tunnel anahtarını ister. Anahtarı nereden alacağın ve adresi nasıl bağlayacağın
-[self-hosting.md](self-hosting.md) dosyasında adım adım yazıyor (servis adresi tam olarak `http://splince:8080`). Sonra:
+Alan adını (`splince.maltasphere.com`) ve boş bir port sorar, uygulamayı hazırlar, başlatır ve bir davet kodu yazar.
+Sonra Cloudflare Tunnel'da yeni bir adres ekle: `splince.maltasphere.com` → `http://localhost:8080` (başka port seçtiysen onu yaz).
+Hâlihazırda çalışan tunnel'ını kullanabilirsin.
+
+Bilgisayar yeniden başlayınca da açılması için PM2'nin açılış ayarı gerekir. Diğer uygulamaların kendiliğinden açılıyorsa zaten yapılmıştır;
+değilse `pm2 startup` çalıştırıp yazdığı komutu uygula.
+
+| Komut | İş |
+| --- | --- |
+| `pm2 status` | Çalışıyor mu? |
+| `pm2 logs splince` | Kayıtlar |
+| `pm2 stop splince` / `pm2 restart splince` | Durdur / yeniden başlat |
+| `./deploy/pm2.sh update` | Yedek alır, yeni sürümü indirir ve ona geçer |
+| `./deploy/pm2.sh backup` | Yedek alır |
+| `./deploy/pm2.sh restore backups/dosya-adı.tar.gz` | Yedeği geri yükler |
+
+`pm2 scale` veya cluster modu kullanma: Splince tek süreç olarak çalışmalıdır.
+
+### Docker ile
 
 ```sh
+git clone https://github.com/maltaali/splince.git
+cd splince
+docker compose build splince
+./splincectl setup
 ./splincectl doctor
 ```
 
-Henüz sürüm yayınlamadıysan hazır imaj yoktur. O zaman `setup` komutundan önce `docker compose build splince` çalıştır
-ve güncellerken `./splincectl update --build` kullan. İkisi de programı homeserver'ın kendisinde hazırlar.
+Kurulum alan adını ve Cloudflare Tunnel anahtarını sorar. Anahtarı nereden alacağın [self-hosting.md](self-hosting.md) dosyasında
+adım adım yazıyor. Docker'da servis adresi tam olarak `http://splince:8080` olmalı.
 
 ## 3. Homeserver'da neye dokunulur, neye dokunulmaz
 
 | Yer | Ne |
 | --- | --- |
-| `.env` | Sunucunun ayarları ve gizli anahtarları. **Kimseyle paylaşma.** Değiştirince `./splincectl start`. |
-| Docker'daki `data` alanı | Şifreli mesajlar, dosyalar, bildirim anahtarları. Elle düzenleme. |
+| `.env` | Sunucunun ayarları ve gizli anahtarları. **Kimseyle paylaşma.** Değiştirince PM2'de `./deploy/pm2.sh setup`, Docker'da `./splincectl start`. |
+| PM2'de `data/` klasörü, Docker'da `data` alanı | **Gerçek veriler:** şifreli mesajlar, dosyalar, bildirim anahtarları. Silme, elle düzenleme. |
 | `backups/` | Yedekler. Bir kopyasını başka bir diskte tut. |
 | Geri kalan her şey | Kod. Güncellemeyle değişir. |
 
@@ -134,18 +159,26 @@ Kullanıcıların mesaj anahtarları sunucuda değildir. Sunucu yedeği, 12 keli
 
 ## 4. Güncelleme
 
+PM2:
+
 ```sh
-git pull
-./splincectl update
+./deploy/pm2.sh update
 ```
 
-Önce yedek alır, sonra yeni sürüme geçer; sorun çıkarsa geri dönüş yolunu yazar. Kullanıcıların bir şey yapması gerekmez:
-web ve telefon uygulaması yeni sürümü kendisi alır, "Yeni sürüm hazır" düğmesini gösterir. Android uygulaması aynı siteyi açtığı
-için o da güncellenir. Windows ve Linux uygulaması kendini günceller; macOS'ta bunun için Apple imza sertifikası gerekir.
+Docker:
+
+```sh
+git pull
+./splincectl update --build
+```
+
+İkisi de önce yedek alır. Kullanıcıların bir şey yapması gerekmez: web ve telefon uygulaması yeni sürümü kendisi alır,
+"Yeni sürüm hazır" düğmesini gösterir. Android uygulaması aynı siteyi açtığı için o da güncellenir.
 
 Masaüstü uygulaması Discord'daki gibi çalışır: açılışta ve 6 saatte bir GitHub'daki yeni sürüme bakar, arka planda indirir ve
 "Yeni sürüm hazır" düğmesini gösterir. Düğmeye basınca yeniden açılır; mesajlar yerinde kalır, baştan kurulum gerekmez.
 Bunun için GitHub deposunun **herkese açık** olması ve `v1.1.0` gibi bir tag gönderilmesi yeterlidir.
+macOS'ta kendini güncellemesi için Apple imza sertifikası gerekir.
 
 ## 5. Android
 
@@ -161,12 +194,12 @@ Bunun için GitHub deposunun **herkese açık** olması ve `v1.1.0` gibi bir tag
    Anahtar dosyasını ve parolasını sakla, GitHub'a koyma. Kaybolursa eski kurulumun üzerine güncelleme yüklenemez.
 5. Anahtarın SHA-256 parmak izini al (`keytool`, Android Studio klasöründeki `jbr/bin` içinde):
    `keytool -list -v -keystore anahtar.jks`
-6. Sunucudaki `.env` dosyasına `ANDROID_APP_FINGERPRINTS=AA:BB:...` yaz, `./splincectl start` çalıştır.
+6. Sunucudaki `.env` dosyasına `ANDROID_APP_FINGERPRINTS=AA:BB:...` yaz, sunucuyu yeniden başlat (3. bölüm).
 7. APK'yı telefona atıp kur. Üstte adres çubuğu görünüyorsa parmak izi yanlıştır; düzeltip uygulamayı yeniden kur.
 
 Sonraki Splince güncellemelerinde APK'yı yeniden kurman gerekmez.
 
-## 6. Yedek
+## 6. Yedek (Docker)
 
 ```sh
 ./splincectl backup
@@ -175,7 +208,7 @@ Sonraki Splince güncellemelerinde APK'yı yeniden kurman gerekmez.
 
 Her gece otomatik yedek ve başka makineye taşıma: [self-hosting.md](self-hosting.md#backup-and-restore).
 
-## 7. Sık kullanılanlar
+## 7. Sık kullanılanlar (Docker)
 
 | Komut | İş |
 | --- | --- |
