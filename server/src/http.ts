@@ -56,6 +56,10 @@ export function createHttpServer({ config, accounts, blobs, hub, limits, dispatc
     if (path === '/.well-known/assetlinks.json' && config.androidFingerprints.length) {
       return sendJson(res, 200, assetLinks(config.androidFingerprints))
     }
+    // Encryption is only available to pages served over HTTPS. Other proxies redirect by themselves.
+    if (!path.startsWith('/api/') && cameUnencrypted(req, config) && req.url?.startsWith('/')) {
+      return void res.writeHead(308, { location: config.publicUrl!.origin + req.url }).end()
+    }
     if (!path.startsWith('/api/')) return serveStatic(config.webDir, path, req, res)
 
     res.setHeader('cache-control', 'no-store')
@@ -145,6 +149,9 @@ function addressOf(req: IncomingMessage, { trustProxy }: Config): string {
   const forwarded = String(header ?? '').split(',').at(-1)?.trim()
   return addressKey(forwarded || (req.socket.remoteAddress ?? ''))
 }
+
+const cameUnencrypted = (req: IncomingMessage, { publicUrl, trustProxy }: Config): boolean =>
+  publicUrl?.protocol === 'https:' && trustProxy === 'cloudflare' && String(req.headers['cf-visitor']).includes('"http"')
 
 function isAllowedOrigin({ publicUrl, extraOrigins }: Config, origin: string | undefined, host: string): boolean {
   if (origin === undefined || origin === DESKTOP_ORIGIN || extraOrigins.includes(origin)) return true

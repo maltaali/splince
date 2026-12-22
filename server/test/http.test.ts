@@ -134,6 +134,15 @@ test('the web app is served with strict headers, caching and a fallback', async 
   assert.equal(links[0]?.target.namespace, 'android_app')
 })
 
+test('behind Cloudflare, plain HTTP is sent to the secure address', async (t) => {
+  const server = await start(t, { PUBLIC_URL: 'https://chat.example.org', TRUST_PROXY: 'cloudflare' })
+  const visit = (path: string, scheme: string) => raw(server.host, path, { host: 'chat.example.org', 'cf-visitor': `{"scheme":"${scheme}"}` })
+  const { status, headers } = await visit('/a?b=1', 'http')
+  assert.deepEqual([status, headers.location], [308, 'https://chat.example.org/a?b=1'])
+  assert.notEqual((await visit('/', 'https')).status, 308)
+  assert.equal((await visit('/api/health', 'http')).status, 200)
+})
+
 test('only known origins may use the API from a browser', async (t) => {
   const server = await start(t, { EXTRA_ORIGINS: 'https://dev.example.org' })
   const get = (origin: string) => raw(server.host, '/api/config', { origin })
