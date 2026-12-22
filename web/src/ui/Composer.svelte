@@ -1,0 +1,191 @@
+<script lang="ts">
+  import { onDestroy, tick, untrack } from 'svelte'
+  import { slide } from 'svelte/transition'
+  import type { ChatId, Message } from '../core/model.ts'
+  import { app, formatSize, t } from '../lib/app.svelte.ts'
+  import { formatClock } from '../lib/format.ts'
+  import { prepare, type Prepared, Recorder } from '../lib/media.ts'
+  import EmojiPicker from './EmojiPicker.svelte'
+  import Icon from './Icon.svelte'
+  import Strands from './Strands.svelte'
+
+  let { chat, reply, editing, onsend, onedit, oncancel, oneditlast }: {
+    chat: ChatId; reply: Message | null; editing: Message | null
+    onsend: (text: string, files: Prepared[]) => void; onedit: (text: string) => void
+    oncancel: () => void; oneditlast: () => void
+  } = $props()
+
+  let text = $state(untrack(() => app.drafts[chat] ?? ''))
+  let area = $state<HTMLTextAreaElement>()!
+  let picker = $state<HTMLInputElement>()!
+  let files = $state.raw<{ file: File; url: string }[]>([])
+  let asFile = $state(false)
+  let emoji = $state(false)
+  let working = $state(false)
+  let recorder = $state.raw<Recorder | null>(null)
+  let level = $state(0)
+  let seconds = $state(0)
+  const touch = matchMedia('(pointer: coarse)').matches
+  const ready = $derived(!!text.trim() || files.length > 0)
+
+  export const focus = () => area?.focus()
+  export function addFiles(added: File[]) {
+    const limit = app.config?.maxFileBytes ?? Infinity
+    if (added.some((file) => file.size > limit)) app.say(t('fileTooBig', { size: formatSize(limit, app.language) }))
+    files = [...files, ...added.filter((file) => file.size <= limit)
+      .map((file) => ({ file, url: file.type.startsWith('image/') ? URL.createObjectURL(file) : '' }))].slice(0, 10)
+    focus()
+  }
+
+  $effect(() => {
+    if (!touch) area?.focus()
+  })
+  let before = ''
+  $effect(() => {
+    const target = editing
+    untrack(() => {
+      if (target && 'text' in target.body) {
+        before = text
+        text = target.body.text
+      } else if (before) {
+        text = before
+        before = ''
+      }
+      void tick().then(() => { fit(); if (target) focus() })
+    })
+  })
+  function fit() {
+    if (!area) return
+    area.style.height = 'auto'
+    area.style.height = `${Math.min(area.scrollHeight, 180)}px`
+  }
+  function oninput() {
+    fit()
+    if (editing) return
+    app.drafts[chat] = text
+    void app.sendTyping(!!text.trim())
+  }
+  async function submit() {
+    if (!ready || working) return
+    const value = text.trim()
+    if (editing) {
+      if (!value) return
+      text = before
+      before = ''
+      onedit(value)
+    } else {
+      working = true
+      const prepared = await Promise.all(files.map(({ file }) => prepare(file, asFile)))
+      working = false
+      files.forEach(({ url }) => url && URL.revokeObjectURL(url))
+      files = []
+      asFile = false
+      text = ''
+      delete app.drafts[chat]
+      void app.sendTyping(false)
+      onsend(value, prepared)
+    }
+    emoji = false
+    await tick()
+    fit()
+    focus()
+  }
+  function keydown(event: KeyboardEvent) {
+    if (event.isComposing) return
+    if (event.key === 'Enter' && !event.shiftKey && !touch) {
+      event.preventDefault()
+      void submit()
+    } else if (event.key === 'ArrowUp' && !text && !editing) {
+      event.preventDefault()
+      oneditlast()
+    } else if (event.key === 'Escape' && (editing || reply || emoji || files.length)) {
+      event.preventDefault()
+      if (emoji) emoji = false
+      else if (files.length && !editing && !reply) files = []
+      else cancel()
+    }
+  }
+  function cancel() {
+    if (editing) { text = before; before = '' }
+    oncancel()
+  }
+  function insert(value: string) {
+    const [start, end] = [area.selectionStart, area.selectionEnd]
+    text = text.slice(0, start) + value + text.slice(end)
+    void tick().then(() => { area.setSelectionRange(start + value.length, start + value.length); oninput() })
+  }
+  async function record() {
+    try {
+      recorder = await Recorder.start((loud, time) => { level = loud; seconds = time })
+    } catch {
+      app.say(t('micDenied'))
+    }
+  }
+  async function sendRecording() {
+    const current = recorder
+    recorder = null
+    seconds = 0
+    if (!current) return
+    if (current.seconds < 0.6) return current.cancel()
+    onsend('', [await current.finish()])
+  }
+  const discard = () => { recorder?.cancel(); recorder = null; seconds = 0 }
+  onDestroy(() => { recorder?.cancel(); void app.sendTyping(false) })
+</script>
+
+<div class="composer">
+  {#if editing || reply}
+    {const target = $derived(editing ?? reply)}
+    <div class="context" transition:slide={{ duration: 200 }}>
+      <span><b>{editing ? t('editing') : app.name(target!.sender)}</b><span class="ellipsis muted">{'text' in target!.body && target!.body.text ? target!.body.text : t('file')}</span></span>
+      <button class="icon" onclick={cancel} aria-label={t('cancel')}><Icon name="close" size={18} /></button>
+    </div>
+  {/if}
+  {#if files.length && !editing}
+    <div class="files" transition:slide={{ duration: 200 }}>
+      <div class="strip">{#each files as entry (entry)}
+        <div class="item">{#if entry.url}<img src={entry.url} alt={entry.file.name} />{:else}<Icon name="file" /><span class="ellipsis">{entry.file.name}</span><small class="mono">{formatSize(entry.file.size, app.language)}</small>{/if}
+          <button onclick={() => (files = files.filter((other) => other !== entry))} aria-label={t('delete')}><Icon name="close" size={14} /></button></div>
+      {/each}</div>
+      {#if files.some(({ file }) => file.type.startsWith('image/'))}<label title={t('asFileNote')}><input type="checkbox" bind:checked={asFile} /> {t('asFile')}<span class="muted">{t('asFileNote')}</span></label>{/if}
+    </div>
+  {/if}
+  {#if emoji}<div transition:slide={{ duration: 220 }}><EmojiPicker onpick={insert} /></div>{/if}
+  {#if recorder}
+    <div class="bar">
+      <button class="icon red" onclick={discard} aria-label={t('stopRecording')}><Icon name="trash" /></button>
+      <div class="recording"><Strands level={0.15 + level} height={44} weight={3} speed={1.6} /></div>
+      <span class="mono">{formatClock(seconds)}</span>
+      <button class="icon go" onclick={sendRecording} aria-label={t('send')}><Icon name="send" /></button>
+    </div>
+  {:else}
+    <div class="bar">
+      {#if !editing}<button class="icon" onclick={() => picker.click()} aria-label={t('attach')}><Icon name="attach" /></button>{/if}
+      <input bind:this={picker} type="file" multiple hidden onchange={() => { addFiles([...(picker.files ?? [])]); picker.value = '' }} />
+      <textarea class="scroll" rows="1" bind:this={area} bind:value={text} {oninput} onkeydown={keydown} placeholder={t('message')} aria-label={t('message')} maxlength="20000"
+        onpaste={(event) => { const pasted = [...(event.clipboardData?.files ?? [])]; if (pasted.length) { event.preventDefault(); addFiles(pasted) } }}></textarea>
+      {#if !touch}<button class="icon" onclick={() => (emoji = !emoji)} aria-expanded={emoji} aria-label={t('emoji')}><Icon name="smile" /></button>{/if}
+      {#if ready || editing}<button class="icon go" onpointerdown={(event) => event.preventDefault()} onclick={submit} disabled={!ready || working} aria-label={t(editing ? 'save' : 'send')}><Icon name={editing ? 'check' : 'send'} /></button>
+      {:else}<button class="icon" onclick={record} aria-label={t('recordVoice')}><Icon name="mic" /></button>{/if}
+    </div>
+  {/if}
+</div>
+
+<style>
+  .composer { width: 100%; max-width: 860px; margin: 0 auto; padding: 0 20px max(14px, env(safe-area-inset-bottom)); }
+  .bar { display: flex; align-items: flex-end; gap: 2px; border: 1px solid var(--line); border-radius: 26px; background: var(--surface); padding: 3px; transition: border-color var(--t-fast); }
+  .bar:focus-within { border-color: var(--ink); }
+  textarea { flex: 1; min-width: 0; padding: 10px 8px; font-size: 16px; line-height: 24px; max-height: 180px; } textarea:focus-visible { outline: none; }
+  .go { background: var(--ink); color: var(--paper); animation: pop .3s cubic-bezier(.34, 1.56, .64, 1); } .go:hover:not(:disabled) { background: var(--ink) !important; }
+  .red { color: var(--red); }
+  .recording { flex: 1; min-width: 0; align-self: center; } .bar > .mono { align-self: center; padding: 0 10px; font-size: 13px; }
+  .context { display: flex; align-items: center; margin-bottom: 8px; padding-left: 16px; background: linear-gradient(90deg, var(--red) 0 2px, var(--yellow) 2px 4px, var(--sea) 4px 6px, transparent 6px); font-size: 14px; }
+  .context > span { flex: 1; min-width: 0; } .context b, .context .ellipsis { display: block; }
+  .files { padding-bottom: 10px; } .strip { display: flex; gap: 8px; overflow-x: auto; padding: 6px 0; }
+  .item { position: relative; width: 92px; height: 92px; flex: none; border: 1px solid var(--line); border-radius: var(--r); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font-size: 11px; padding: 6px; }
+  .item span { width: 100%; text-align: center; } .item img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .item button { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; border-radius: 50%; background: var(--ink); color: var(--paper); display: grid; place-items: center; }
+  label { display: flex; align-items: center; gap: 8px; font-size: 13px; flex-wrap: wrap; min-height: 32px; } label input { accent-color: var(--ink); width: 18px; height: 18px; }
+  @keyframes pop { from { transform: scale(.5); } }
+  @media (max-width: 819px) { .composer { padding-inline: 10px; } }
+</style>

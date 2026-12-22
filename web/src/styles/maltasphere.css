@@ -1,0 +1,21 @@
+/* maltasphere design tokens, taken unchanged from maltasphere.com.
+   Colour, type and spacing come from here and nowhere else. */
+:root {
+  --paper: #ECEBE6; --paper-2: #E2E0D9; --surface: #F6F5F1; --line: #C9C7BE;
+  --ink: #131412; --ink-2: #55564F;
+  --red: #C4341C; --yellow: #E5A815; --sea: #0E3B43; --green: #2C6A47;
+  --on-red: #FFFFFF; --on-yellow: #131412; --on-sea: #ECEBE6;
+  --font: 'Schibsted Grotesk Variable', system-ui, sans-serif;
+  --mono: 'IBM Plex Mono', ui-monospace, monospace;
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px;
+  --r: 2px; --pill: 999px;
+  --t-fast: 150ms ease-out; --t-ui: 400ms cubic-bezier(.25, 1, .5, 1);
+  --t-scene: 700ms cubic-bezier(.7, 0, .2, 1);
+  color-scheme: light;
+}
+[data-theme='dark'] {
+  --paper: #131412; --paper-2: #1C1D1A; --surface: #20211E; --line: #383A34;
+  --ink: #ECEBE6; --ink-2: #A3A49B;
+  --red: #E0503A; --sea: #7FB0B5; --green: #6DBB8F; --on-red: #131412; --on-sea: #131412;
+  color-scheme: dark;
+}

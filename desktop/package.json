@@ -1,0 +1,24 @@
+{
+  "name": "@splince/desktop",
+  "productName": "Splince",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Splince, an end-to-end encrypted messenger",
+  "homepage": "https://github.com/maltaali/splince",
+  "repository": "github:maltaali/splince",
+  "author": "Splince contributors <noreply@github.com>",
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --publish never"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "^26.18.0"
+  }
+}

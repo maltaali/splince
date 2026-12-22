@@ -1,0 +1,519 @@
+#!/usr/bin/env bash
+# Manages a Splince server that runs with Docker Compose.
+set -euo pipefail
+
+ROOT=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)
+ENV_FILE=$ROOT/.env
+umask 077
+cd -- "$ROOT"
+
+usage() {
+  cat <<'EOF'
+Usage: ./splincectl <command>
+
+  setup            Ask a few questions, write .env and start the server
+  start            Start or apply changes made to .env
+  stop             Stop the server, keeping all data
+  status           Show the state of the services
+  logs [service]   Follow the logs (splince, tunnel, turn)
+  update [--build] Back up, then switch to the latest image
+                   (--build: build from this folder instead)
+  backup [dir]     Write one archive with all data and settings (default: backups/)
+  restore <file>   Replace all data with the contents of a backup
+  doctor           Check the installation and explain what is wrong
+EOF
+}
+
+# --- Output ------------------------------------------------------------------
+
+if [[ -t 1 && -z ${NO_COLOR:-} ]]; then
+  RED=$'\e[31m' GREEN=$'\e[32m' YELLOW=$'\e[33m' BOLD=$'\e[1m' RESET=$'\e[0m'
+else
+  RED='' GREEN='' YELLOW='' BOLD='' RESET=''
+fi
+
+info() { printf '%s\n' "${BOLD}$*${RESET}"; }
+die() {
+  printf '%s\n' "${RED}Error:${RESET} $*" >&2
+  exit 1
+}
+
+# --- Settings in .env --------------------------------------------------------
+
+# Prints the value of a key, or the second argument if it is missing or empty.
+get_env() {
+  local line value=''
+  if [[ -f $ENV_FILE ]]; then
+    line=$(grep -E "^$1=" "$ENV_FILE" | tail -n 1) || true
+    value=${line#*=}
+    if [[ $value == \'*\' || $value == \"*\" ]]; then
+      value=${value:1:-1}
+    fi
+  fi
+  printf '%s' "${value:-${2:-}}"
+}
+
+# Sets a key, reusing its line so that the file keeps its order and comments.
+# An empty value comments the line out.
+set_env() {
+  local key=$1 value=$2 line tmp
+  if [[ -z $value ]]; then
+    line="# $key="
+  elif [[ $value != *[!A-Za-z0-9_.,:/?=@+-]* ]]; then
+    line="$key=$value"
+  elif [[ $value != *[$'\'\n\r\\']* ]]; then
+    line="$key='$value'"
+  elif [[ $value != *[$'"$`\n\r\\']* ]]; then
+    line="$key=\"$value\""
+  else
+    die "$key contains characters that cannot be stored in .env."
+  fi
+  tmp=$(mktemp "$ENV_FILE.XXXXXX")
+  KEY=$key LINE=$line awk '
+    !done && (index($0, ENVIRON["KEY"] "=") == 1 || index($0, "# " ENVIRON["KEY"] "=") == 1) {
+      print ENVIRON["LINE"]; done = 1; next
+    }
+    { print }
+    END { if (!done) print ENVIRON["LINE"] }
+  ' "$ENV_FILE" >"$tmp"
+  mv -- "$tmp" "$ENV_FILE"
+}
+
+random_hex() { od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n'; }
+
+# --- Helpers -----------------------------------------------------------------
+
+# ask <variable> <question> [default]
+ask() {
+  local answer hint=''
+  [[ -n ${3:-} ]] && hint=" [$3]"
+  read -r -p "$2$hint: " answer || die "Cancelled."
+  printf -v "$1" '%s' "${answer:-${3:-}}"
+}
+
+confirm() {
+  local answer
+  read -r -p "$1 [y/N] " answer || return 1
+  [[ $answer == [yY] || $answer == [yY][eE][sS] ]]
+}
+
+require_docker() {
+  command -v docker >/dev/null || die "Docker is not installed. See https://docs.docker.com/engine/install/"
+  docker compose version >/dev/null 2>&1 || die "The Docker Compose plugin is missing. See https://docs.docker.com/compose/install/"
+  docker info >/dev/null 2>&1 || die "Docker is not running, or your user may not use it (try sudo)."
+}
+
+require_setup() {
+  require_docker
+  [[ -f $ENV_FILE ]] || die "There is no .env yet. Run ./splincectl setup first."
+}
+
+local_url() {
+  local address
+  address=$(get_env BIND_ADDRESS 127.0.0.1)
+  [[ $address == 0.0.0.0 ]] && address=127.0.0.1
+  printf 'http://%s:%s' "$address" "$(get_env HTTP_PORT 8080)"
+}
+
+# Starts everything and succeeds once the server answers its health check.
+start_and_wait() {
+  docker compose up -d --remove-orphans "$@" && docker compose up -d --wait --wait-timeout 90 --no-deps splince
+}
+
+# Runs a shell command in a one-off container that shares the data volume.
+# It works the same whether the server is running or not.
+in_data() {
+  docker compose run --rm --no-deps -T --entrypoint sh splince -euc "$1"
+}
+
+# --- Commands ----------------------------------------------------------------
+
+cmd_setup() {
+  require_docker
+  local domain name registration token relay turn_host contact profiles=''
+
+  if [[ ! -f $ENV_FILE ]]; then
+    cp -- .env.example "$ENV_FILE"
+    set_env PUBLIC_URL ''
+  fi
+  chmod 600 "$ENV_FILE"
+
+  info "Splince setup"
+  echo "Press Enter to accept the value in brackets."
+  echo
+
+  domain=$(get_env PUBLIC_URL)
+  while true; do
+    ask domain "Domain, e.g. splince.example.com" "${domain#https://}"
+    domain=${domain#http*://}
+    domain=${domain%%/*}
+    [[ $domain =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(:[0-9]+)?$ ]] && break
+    echo "That does not look like a domain."
+    domain=''
+  done
+  while true; do
+    ask name "Server name" "$(get_env SERVER_NAME Splince)"
+    [[ $name != *[\"\$\`\\]* ]] && break
+    echo "Please leave out quotation marks, \$, \` and \\."
+  done
+
+  while true; do
+    ask registration "Who may create an account (open, invite, closed)" "$(get_env REGISTRATION invite)"
+    [[ $registration =~ ^(open|invite|closed)$ ]] && break
+    echo "Please answer open, invite or closed."
+  done
+  ask contact "Contact e-mail passed to push services (optional)" "$(get_env PUSH_CONTACT | sed 's/^mailto://')"
+
+  echo
+  echo "Cloudflare Tunnel publishes the server without opening ports."
+  echo "Leave the token empty if you use your own reverse proxy."
+  token=$(get_env TUNNEL_TOKEN)
+  if [[ -n $token ]]; then
+    confirm "Keep the saved tunnel token?" || token=''
+  fi
+  if [[ -z $token ]]; then
+    read -r -s -p "Tunnel token (input is hidden): " token || die "Cancelled."
+    echo
+    # Accept the whole install command that Cloudflare shows and keep only the token.
+    token=${token##* }
+  fi
+
+  echo
+  echo "Some calls need a relay because the participants cannot connect directly:"
+  echo "  none        no relay, some calls will fail"
+  echo "  cloudflare  Cloudflare Realtime TURN, no open ports"
+  echo "  coturn      run a relay on this machine, needs open ports"
+  local relay_now=none
+  [[ -n $(get_env CF_TURN_KEY_ID) ]] && relay_now=cloudflare
+  [[ ,$(get_env COMPOSE_PROFILES), == *,turn,* ]] && relay_now=coturn
+  while true; do
+    ask relay "Relay" "$relay_now"
+    [[ $relay =~ ^(none|cloudflare|coturn)$ ]] && break
+    echo "Please answer none, cloudflare or coturn."
+  done
+
+  set_env PUBLIC_URL "https://$domain"
+  set_env SERVER_NAME "$name"
+  set_env REGISTRATION "$registration"
+  if [[ $registration == invite && -z $(get_env INVITE_CODE) ]]; then
+    set_env INVITE_CODE "$(random_hex 10)"
+  fi
+  [[ -z $contact || $contact == *:* ]] || contact=mailto:$contact
+  set_env PUSH_CONTACT "$contact"
+  set_env TUNNEL_TOKEN "$token"
+  if [[ -n $token ]]; then
+    profiles=tunnel
+    set_env TRUST_PROXY cloudflare
+  else
+    set_env TRUST_PROXY forwarded
+  fi
+
+  if [[ $relay != "$relay_now" ]]; then
+    set_env CF_TURN_KEY_ID ''
+    set_env CF_TURN_API_TOKEN ''
+    set_env TURN_URLS ''
+    set_env TURN_SECRET ''
+  fi
+  case $relay in
+    cloudflare)
+      local key_id key_token
+      ask key_id "TURN key ID" "$(get_env CF_TURN_KEY_ID)"
+      read -r -s -p "TURN key API token (input is hidden, Enter keeps the saved one): " key_token || die "Cancelled."
+      echo
+      set_env CF_TURN_KEY_ID "$key_id"
+      [[ -n $key_token ]] && set_env CF_TURN_API_TOKEN "$key_token"
+      ;;
+    coturn)
+      echo "The relay needs a host name that points directly at this machine (in Cloudflare: DNS only)."
+      turn_host=$(get_env TURN_URLS "turn:turn.${domain#*.}")
+      turn_host=${turn_host#turn:}
+      ask turn_host "Relay host name" "${turn_host%%[:?,]*}"
+      set_env TURN_URLS "turn:$turn_host:3478?transport=udp,turn:$turn_host:3478?transport=tcp"
+      [[ -n $(get_env TURN_SECRET) ]] || set_env TURN_SECRET "$(random_hex 32)"
+      profiles=${profiles:+$profiles,}turn
+      ;;
+  esac
+  set_env COMPOSE_PROFILES "$profiles"
+
+  echo
+  cmd_start
+  echo
+  info "Splince is running."
+  if [[ -n $token ]]; then
+    echo "In Cloudflare, route $domain to http://splince:8080 (see docs/self-hosting.md)."
+  else
+    echo "Point your reverse proxy at $(local_url)."
+  fi
+  [[ $registration == invite ]] && echo "Invite code: $(get_env INVITE_CODE)"
+  [[ $relay == coturn ]] && echo "Open ports 3478/tcp, 3478/udp and 49160-49400/udp for the relay."
+  echo "Then open https://$domain and run ./splincectl doctor to check everything."
+}
+
+cmd_start() {
+  require_setup
+  start_and_wait || die "The server did not become healthy. Run ./splincectl logs to see why."
+}
+
+cmd_stop() {
+  require_setup
+  docker compose --profile '*' stop
+}
+
+cmd_status() {
+  require_setup
+  docker compose ps
+}
+
+cmd_logs() {
+  require_setup
+  docker compose logs --follow --tail 200 "$@"
+}
+
+cmd_update() {
+  require_setup
+  local build=false previous archive
+  case ${1:-} in
+    '') ;;
+    --build) build=true ;;
+    *) die "Unknown option: $1" ;;
+  esac
+
+  if [[ $build == false && $(get_env SPLINCE_IMAGE) == splince:previous ]]; then
+    die "This server is held on the previous version. Remove SPLINCE_IMAGE from .env first."
+  fi
+
+  cmd_backup
+  archive=$BACKUP_FILE
+
+  previous=$(docker compose images --quiet splince | head -n 1)
+  [[ -z $previous ]] || docker image tag "$previous" splince:previous
+
+  if [[ $build == true ]]; then
+    info "Building"
+    docker compose build --pull splince || die "The build failed. The running server was not changed."
+    docker compose pull --ignore-buildable || die "Downloading images failed. The running server was not changed."
+  else
+    info "Downloading"
+    docker compose pull || die "The download failed. The running server was not changed."
+  fi
+
+  info "Restarting"
+  if start_and_wait; then
+    info "Update finished."
+    return
+  fi
+
+  {
+    echo
+    echo "${RED}The new version did not start.${RESET} See why with: ./splincectl logs splince"
+    if [[ -n $previous ]]; then
+      echo
+      echo "To go back to the version that was running before:"
+      echo "  1. Set this line in .env:   SPLINCE_IMAGE=splince:previous"
+      echo "  2. Restore the data:        ./splincectl restore '$archive'"
+      echo "Remove the line again before the next update."
+    else
+      echo "Your data was saved to $archive"
+    fi
+  } >&2
+  exit 1
+}
+
+BACKUP_FILE=''
+
+cmd_backup() {
+  require_setup
+  local dir=${1:-$ROOT/backups} keep partial old
+  keep=$(get_env BACKUP_KEEP 14)
+  [[ $keep =~ ^[1-9][0-9]*$ ]] || die "BACKUP_KEEP must be a positive number."
+  mkdir -p -- "$dir"
+  dir=$(cd -- "$dir" && pwd)
+  BACKUP_FILE=$dir/splince-$(date +%Y%m%d-%H%M%S).tar.gz
+  partial=$BACKUP_FILE.partial
+
+  info "Backing up"
+  # Files are hard-linked next to the database snapshot, so the copy is instant
+  # and uses no extra space while the archive is written.
+  # shellcheck disable=SC2016 # expanded inside the container
+  if ! in_data '
+    exec 3>&1 1>&2
+    work=$DATA_DIR/.backup
+    trap "rm -rf \"$work\"" EXIT
+    rm -rf "$work"
+    mkdir -p "$work/blobs"
+    cat >"$work/env"
+    node server/src/main.ts backup "$work/splince.db"
+    [ ! -d "$DATA_DIR/blobs" ] || cp -al "$DATA_DIR/blobs/." "$work/blobs/"
+    [ ! -f "$DATA_DIR/vapid.json" ] || cp "$DATA_DIR/vapid.json" "$work/"
+    tar -czf - -C "$work" . >&3
+  ' <"$ENV_FILE" >"$partial" || ! tar -tzf "$partial" ./splince.db >/dev/null; then
+    rm -f -- "$partial"
+    die "The backup failed. Nothing was changed."
+  fi
+  chmod 600 "$partial"
+  mv -- "$partial" "$BACKUP_FILE"
+
+  # Timestamped names sort by age.
+  while IFS= read -r old; do
+    rm -f -- "$old"
+  done < <(find "$dir" -maxdepth 1 -type f -name 'splince-????????-??????.tar.gz' | sort -r | tail -n "+$((keep + 1))")
+  echo "Saved $BACKUP_FILE"
+  echo "It contains the server's secrets. Keep a copy on another machine."
+}
+
+cmd_restore() {
+  require_docker
+  local file=${1:-}
+  [[ -n $file ]] || die "Usage: ./splincectl restore <file>"
+  [[ -f $file ]] || die "No such file: $file"
+  tar -tzf "$file" ./splince.db ./env >/dev/null 2>&1 || die "This is not a complete Splince backup: $file"
+
+  echo "This replaces all data on this server with the backup"
+  echo "  $file"
+  confirm "Continue?" || die "Cancelled. Nothing was changed."
+
+  if [[ -f $ENV_FILE ]]; then
+    echo "Keeping the current .env. The backup contains its own copy as ./env."
+  else
+    tar -xzOf "$file" ./env >"$ENV_FILE"
+    echo "Restored .env from the backup."
+  fi
+
+  docker compose stop splince
+  # The archive is unpacked completely before any current data is removed.
+  # shellcheck disable=SC2016 # expanded inside the container
+  in_data '
+    work=$DATA_DIR/.restore
+    trap "rm -rf \"$work\"" EXIT
+    rm -rf "$work"
+    mkdir "$work"
+    tar -xzf - -C "$work"
+    cd "$DATA_DIR"
+    rm -rf splince.db splince.db-wal splince.db-shm blobs vapid.json
+    rm "$work/env"
+    mv "$work"/* .
+  ' <"$file" || die "The restore failed and the server is stopped. If the archive could not be unpacked, ./splincectl start brings back the previous data."
+  cmd_start
+  info "Restore finished."
+}
+
+# --- Doctor ------------------------------------------------------------------
+
+PROBLEMS=0
+pass() { printf '%s\n' "${GREEN}ok${RESET}    $*"; }
+warn() { printf '%s\n' "${YELLOW}note${RESET}  $*"; }
+fail() {
+  printf '%s\n' "${RED}fail${RESET}  $*"
+  PROBLEMS=$((PROBLEMS + 1))
+}
+
+fetch() { curl --silent --show-error --max-time 15 "$@" 2>/dev/null; }
+fetch_page() { fetch --fail -H 'Accept: text/html' -A 'Mozilla/5.0 (X11; Linux x86_64) Chrome/140.0' "$1/"; }
+
+check_public() {
+  local public=$1 code page marker altered=false
+  code=$(fetch -o /dev/null -w '%{http_code}' "$public/api/health") || true
+  case $code in
+    200) pass "$public is reachable" ;;
+    000)
+      fail "$public cannot be reached. Check the DNS record and that the tunnel or proxy is running."
+      return
+      ;;
+    403) fail "$public answers 403. A Cloudflare security rule or Access policy is blocking requests."; return ;;
+    502 | 530) fail "$public answers $code. The route must point to http://splince:8080 and the tunnel must be connected."; return ;;
+    *) fail "$public/api/health answers $code instead of 200."; return ;;
+  esac
+
+  # The connection stays open after a successful upgrade, so curl always ends with a timeout.
+  code=$(curl --silent --http1.1 --max-time 5 -o /dev/null -w '%{http_code}' \
+    -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+    -H "Sec-WebSocket-Key: $(head -c 16 /dev/urandom | base64)" -H "Origin: $public" \
+    "$public/api/ws") || true
+  if [[ $code == 101 ]]; then
+    pass "WebSocket connections work"
+  else
+    fail "WebSocket upgrade answers $code instead of 101. Turn on WebSockets in your proxy (Cloudflare: Network > WebSockets)."
+  fi
+
+  if ! page=$(fetch_page "$public"); then
+    fail "The web app does not load at $public"
+    return
+  fi
+  for marker in cloudflareinsights rocket-loader email-decode; do
+    [[ $page != *"$marker"* ]] && continue
+    altered=true
+    case $marker in
+      cloudflareinsights) fail "Cloudflare adds its analytics script to the page. Turn off Web Analytics for this site." ;;
+      rocket-loader) fail "Cloudflare Rocket Loader changes the page. Turn it off under Speed > Settings." ;;
+      email-decode) fail "Cloudflare Email Address Obfuscation changes the page. Turn it off under Security > Settings." ;;
+    esac
+  done
+  if [[ $altered == false ]]; then
+    if [[ $page == "$(fetch_page "$(local_url)")" ]]; then
+      pass "The web app arrives unmodified"
+    else
+      fail "The web app is changed between this server and $public. Check your proxy for features that modify HTML."
+    fi
+  fi
+}
+
+cmd_doctor() {
+  require_docker
+  pass "Docker is running"
+  command -v curl >/dev/null || die "curl is needed for the remaining checks."
+  [[ -f $ENV_FILE ]] || die "There is no .env yet. Run ./splincectl setup first."
+
+  if [[ $(stat -c %a "$ENV_FILE" 2>/dev/null || stat -f %Lp "$ENV_FILE") == *00 ]]; then
+    pass ".env is private"
+  else
+    fail ".env can be read by other users. Run: chmod 600 .env"
+  fi
+
+  local url public config service
+  url=$(local_url)
+  if fetch --fail "$url/api/health" >/dev/null; then
+    pass "The server is healthy"
+  else
+    fail "The server does not answer at $url. Run ./splincectl logs splince"
+  fi
+
+  for service in tunnel turn; do
+    [[ ,$(get_env COMPOSE_PROFILES), == *,$service,* ]] || continue
+    if [[ -n $(docker compose ps --status running --quiet "$service") ]]; then
+      pass "The $service service is running"
+    else
+      fail "The $service service is not running. Run ./splincectl logs $service"
+    fi
+  done
+
+  public=$(get_env PUBLIC_URL)
+  if [[ $public == https://* ]]; then
+    check_public "${public%/}"
+  else
+    fail "PUBLIC_URL must start with https://. Browsers block notifications, microphone and encryption otherwise."
+  fi
+
+  config=$(fetch --fail -H 'Content-Type: application/json' -d '{"op":"config"}' "$url/api/rpc") || config=''
+  if [[ $config == *'"relay":true'* ]]; then
+    pass "A relay for calls is configured"
+  else
+    warn "No relay (TURN) is configured. Calls between some networks will not connect."
+  fi
+
+  echo
+  ((PROBLEMS == 0)) || die "$PROBLEMS problem(s) found."
+  info "Everything looks good."
+}
+
+# --- Entry point -------------------------------------------------------------
+
+command=${1:-help}
+[[ $# -eq 0 ]] || shift
+case $command in
+  setup | start | stop | status | logs | update | backup | restore | doctor) "cmd_$command" "$@" ;;
+  help | -h | --help) usage ;;
+  *)
+    usage >&2
+    exit 2
+    ;;
+esac

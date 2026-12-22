@@ -1,0 +1,15 @@
+node_modules/
+dist/
+data/
+backups/
+.env
+crates/mls/target/
+android/.gradle/
+android/**/build/
+web/test-results/
+web/playwright-report/
+*.log
+.DS_Store
+*.jks
+*.keystore
+.claude/

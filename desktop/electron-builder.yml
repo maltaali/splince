@@ -1,0 +1,52 @@
+appId: com.maltasphere.splince
+productName: Splince
+copyright: Splince contributors, AGPL-3.0
+artifactName: ${productName}-${version}-${os}-${arch}.${ext}
+
+files:
+  - main.js
+  - preload.cjs
+  - from: ../web/dist
+    to: web
+
+icon: ../web/public/icons/icon-512.png
+
+protocols:
+  name: Splince
+  schemes: [splince]
+
+publish:
+  provider: github
+  owner: maltaali
+  repo: splince
+
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  grantFileProtocolExtraPrivileges: false
+
+linux:
+  target: [AppImage, deb]
+  category: Network;InstantMessaging
+  executableName: splince
+
+mac:
+  category: public.app-category.social-networking
+  target:
+    - { target: dmg, arch: [x64, arm64] }
+    - { target: zip, arch: [x64, arm64] }
+  entitlements: entitlements.mac.plist
+  entitlementsInherit: entitlements.mac.plist
+  extendInfo:
+    NSMicrophoneUsageDescription: Splince uses the microphone for calls and voice messages.
+    NSCameraUsageDescription: Splince uses the camera to scan QR codes.
+
+win:
+  target: [nsis]
+
+nsis:
+  oneClick: true
+  perMachine: false
