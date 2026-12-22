@@ -117,7 +117,7 @@ local_url() {
 
 # Starts everything and succeeds once the server answers its health check.
 start_and_wait() {
-  docker compose up -d --remove-orphans "$@" && docker compose up -d --wait --wait-timeout 90 --no-deps splince
+  docker compose up -d --remove-orphans && docker compose up -d --wait --wait-timeout 90 --no-deps splince
 }
 
 # Runs a shell command in a one-off container that shares the data volume.

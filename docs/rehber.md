@@ -2,8 +2,8 @@
 
 Kısa yol haritası: kodu GitHub'a gönder → homeserver'da kur → güncelleme gelince iki komut.
 
-> Bu rehberdeki Docker, Cloudflare ve GitHub adımları geliştirme bilgisayarında denenemedi (Docker yoktu).
-> Sunucu, web uygulaması ve masaüstü uygulaması denendi. Takıldığın yerde `./splincectl doctor` sorunu söyler.
+> Docker kurulumu, yedek alma, geri yükleme ve Android derlemesi GitHub'daki otomatik testlerde deneniyor.
+> Cloudflare bağlantısı ve gerçek telefonlar ilk kurulumda denenmeli. Takıldığın yerde `./splincectl doctor` sorunu söyler.
 
 ## 0. Kendi bilgisayarında denemek
 
@@ -118,7 +118,8 @@ Kurulum birkaç soru sorar (alan adı: `splince.maltasphere.com`) ve Cloudflare 
 ./splincectl doctor
 ```
 
-Henüz sürüm yayınlamadıysan hazır imaj bulunamaz. O zaman imajı makinede üret: `docker compose build splince`, ardından `./splincectl start`.
+Henüz sürüm yayınlamadıysan hazır imaj yoktur. O zaman `setup` komutundan önce `docker compose build splince` çalıştır
+ve güncellerken `./splincectl update --build` kullan. İkisi de programı homeserver'ın kendisinde hazırlar.
 
 ## 3. Homeserver'da neye dokunulur, neye dokunulmaz
 
