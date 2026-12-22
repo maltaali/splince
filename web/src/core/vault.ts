@@ -21,6 +21,11 @@ interface Entries {
   [chat: `chat/${ChatId}`]: ChatPrefs
   /** Time up to which a chat has been read. */
   [read: `read/${ChatId}`]: number
+  /**
+   * A chat was deleted: everything up to this message time goes, or all of it if we `left`.
+   * Stays behind as a note for devices that were off at the time.
+   */
+  [cleared: `cleared/${ChatId}`]: { until: number; left: boolean }
   [device: `device/${DeviceId}`]: { name: string }
 }
 

@@ -202,7 +202,7 @@
 </div>
 
 <style>
-  .composer { width: 100%; max-width: 860px; margin: 0 auto; padding: 0 20px max(14px, env(safe-area-inset-bottom)); }
+  .composer { width: 100%; max-width: 860px; margin: 0 auto; padding: 0 20px max(14px, var(--bottom)); } :global(.keyboard) .composer { padding-bottom: 6px; }
   .bar { display: flex; align-items: flex-end; gap: 2px; border: 1px solid var(--line); border-radius: 26px; background: var(--surface); padding: 3px; transition: border-color var(--t-fast); }
   .bar:focus-within { border-color: var(--ink); }
   textarea { flex: 1; min-width: 0; padding: 10px 8px; font-size: 16px; line-height: 24px; max-height: 180px; } textarea:focus-visible { outline: none; }

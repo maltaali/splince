@@ -7,6 +7,10 @@
    of large type. Lines, lists, panels and the stripe stay straight. */
 :root { --r: 12px; --r-bubble: 18px; --r-sheet: 24px; }
 
+/* Room for the home bar of phones, which the keyboard covers. */
+:root { --bottom: env(safe-area-inset-bottom, 0px); }
+:root.keyboard { --bottom: 0px; }
+
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 html, body, #app { height: 100%; }
 html { -webkit-text-size-adjust: 100%; background: var(--paper); }

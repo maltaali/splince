@@ -38,7 +38,7 @@
   .grip { padding: 10px; touch-action: none; }
   .grip i { display: block; width: 36px; height: 4px; margin: auto; border-radius: var(--pill); background: var(--line); }
   h2 { padding: 6px var(--s5) var(--s3); }
-  .body { padding: 0 var(--s5) max(var(--s5), env(safe-area-inset-bottom)); }
+  .body { padding: 0 var(--s5) max(var(--s5), var(--bottom)); }
   @media (min-width: 700px) {
     dialog { place-items: center; }
     .sheet { width: 420px; border-radius: var(--r-sheet); }

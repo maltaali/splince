@@ -11,7 +11,10 @@ tracking, which you can run on your own server in a few minutes.
 
 - **Identity in seconds.** Choose a name. Twelve words bring everything back on a new device.
 - **Messages** in direct chats and groups: replies, edits, reactions, deletion for everyone, disappearing messages,
-  typing, delivery and read states.
+  typing, delivery and read states, forwarding, and mentions in groups.
+- **Photos, videos and voice messages that open once.** The app deletes them after that; nobody can prevent a photo of
+  the screen.
+- **You decide who can write to you**: everyone, people in your groups or only your contacts.
 - **Photos, videos, files and voice messages**, encrypted before they leave the device.
 - **Voice calls and voice rooms** for up to ten people, connected directly between the participants.
 - **Several devices**, linked with a QR code, each with its own keys. Signing one out removes it from every chat.

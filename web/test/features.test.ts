@@ -168,3 +168,39 @@ test('nobody sees a profile before they are accepted, and the server never does'
   await ada.engine.acceptRequest(`d:${eve.id}`)
   await until(async () => (await eve.engine.profiles())[ada.id]?.bio === 'Still reads', 'the profile once accepted')
 })
+
+test('a deleted chat goes from all our devices, and later messages stay', async () => {
+  const [ada, ece] = [await person('Ada'), await person('Ece')]
+  const chat = await ada.engine.startDirect(ece.id)
+  const back = `d:${ada.id}`
+  await ada.engine.send(chat, { text: 'old' })
+  await ece.sees(back, 'old')
+  await ece.engine.acceptRequest(back)
+  const group = await ada.engine.createGroup('Ekip', '', [ece.id])
+  await until(async () => ece.db.chat(group), 'invitation')
+  await ece.engine.acceptRequest(group)
+  const phone = await person('Ece', ece.phrase)
+  await until(async () => (await phone.db.chat(back))?.groups.length && (await phone.db.chat(group))?.groups.length, 'second device')
+  await ada.engine.send(chat, { text: 'on both' })
+  await ada.engine.send(group, { text: 'group talk' })
+  await Promise.all([ece.sees(back, 'on both'), phone.sees(back, 'on both'), phone.sees(group, 'group talk'), ece.sees(group, 'group talk')])
+
+  await ece.engine.deleteChat(back, false)
+  await until(async () => !(await phone.texts(back)).length, 'deletion on the phone')
+  assert.equal((await phone.db.chat(back))!.last, null)
+  await ada.engine.send(chat, { text: 'new' })
+  await Promise.all([ece.sees(back, 'new'), phone.sees(back, 'new')])
+  assert.deepEqual(await phone.texts(back), ['new'])
+  assert.ok((await ada.texts(chat)).includes('old'), 'the other person keeps their copy')
+
+  // A device that was off learns of it later, and does not lose what came after.
+  phone.close()
+  await ece.engine.deleteChat(group, true)
+  await ece.engine.deleteChat(back, false)
+  await ada.engine.send(chat, { text: 'after' })
+  await ece.sees(back, 'after')
+  await until(async () => !(await ece.engine.vault()).data.dirty, 'vault')
+  await phone.connect()
+  await until(async () => !(await phone.db.chat(group)), 'the group to go')
+  await until(async () => (await phone.texts(back)).join() === 'after', 'only what is new')
+})

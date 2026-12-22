@@ -328,36 +328,60 @@ export class App {
 
   // ─── Changes ───────────────────────────────────────────────────────────────
 
-  async #changed(change: Change, share: boolean) {
-    if (!this.session) return
+  #applying = Promise.resolve()
+
+  /** One after the other: two at once would each start from the same state, and one would be lost. */
+  #changed(change: Change, share: boolean) {
     if (share) this.#broadcast.postMessage(change)
+    this.#queue(() => this.#apply(change))
+  }
+  #queue(work: () => Promise<void>) {
+    this.#applying = this.#applying.then(work).catch((error) => console.warn('splince:', error))
+  }
+
+  /**
+   * Reads everything on screen again. The service worker may have stored messages while this page
+   * slept, and the server has nothing new to say about those.
+   */
+  async #refresh() {
+    if (!this.session) return
+    await this.#reload()
+    const { open, session: { db } } = this
+    if (!open) return
+    if (!this.chats.some((chat) => chat.id === open)) return this.close()
+    const limit = Math.max(PAGE, this.messages.length)
+    const messages = await db.messages(open, Infinity, limit)
+    if (open !== this.open) return
+    this.messages = messages
+    this.hasMore = messages.length === limit
+  }
+
+  async #apply(change: Change) {
+    if (!this.session) return
     const { db, engine } = this.session
     if (change.vault) this.vault = await engine.vault()
     if (change.profiles) this.profiles = await engine.profiles()
     if (change.chats?.length) {
+      const read = await Promise.all(change.chats.map(async (id) => [id, await db.chat(id)] as const))
       const updated = new Map(this.chats.map((chat) => [chat.id, chat]))
-      for (const id of change.chats) {
-        const chat = await db.chat(id)
-        chat ? updated.set(id, chat) : updated.delete(id)
-      }
+      for (const [id, chat] of read) chat ? updated.set(id, chat) : updated.delete(id)
       this.chats = sortChats([...updated.values()])
       if (this.open && !updated.has(this.open)) this.close()
     }
     const mine = change.messages?.filter((entry) => entry.chat === this.open) ?? []
-    if (mine.length) await this.#updateMessages(mine.map((entry) => entry.id))
+    // An empty id stands for the whole chat.
+    if (mine.some((entry) => !entry.id)) await this.#refresh()
+    else if (mine.length) await this.#updateMessages(mine.map((entry) => entry.id))
     if (this.open && document.hasFocus() && change.chats?.includes(this.open)) void engine.markRead(this.open)
     void setBadge(unreadTotal(this.chats, (chat) => this.vault.chatPrefs(chat).muted))
   }
 
   async #updateMessages(ids: string[]) {
     const chat = this.open
-    const fresh = new Map(this.messages.map((message) => [message.id, message]))
-    for (const id of ids) {
-      const message = await this.session!.db.message(id)
-      if (message) fresh.set(id, message)
-      else fresh.delete(id)
-    }
+    const read = await Promise.all(ids.map(async (id) => [id, await this.session!.db.message(id)] as const))
     if (chat !== this.open) return
+    const fresh = new Map(this.messages.map((message) => [message.id, message]))
+    for (const [id, message] of read) message ? fresh.set(id, message) : fresh.delete(id)
     this.messages = [...fresh.values()].sort((a, b) => a.ts - b.ts)
   }
 
@@ -647,6 +671,7 @@ export class App {
     const active = document.visibilityState === 'visible' && document.hasFocus()
     if (active) {
       this.session?.net.nudge()
+      if (this.phase === 'ready') this.#queue(() => this.#refresh())
       if (this.open) void this.session?.engine.markRead(this.open)
       if (this.hasLock && this.phase === 'ready' && this.#hiddenAt && !this.voice?.chat
         && Date.now() - this.#hiddenAt > this.settings.lockAfter * 60_000) return this.lock()

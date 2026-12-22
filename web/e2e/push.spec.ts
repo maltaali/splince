@@ -49,3 +49,29 @@ test('strangers do not get their words onto the lock screen', async ({ browser }
   await push(ada)
   await expect.poll(() => notices(ada)).toEqual([{ title: 'Splince', body: 'New message request' }])
 })
+
+test('messages the service worker received are there when the app comes back', async ({ browser }) => {
+  const [deniz, ada] = await pair(browser)
+  await ada.context().grantPermissions(['notifications'])
+  await ada.waitForFunction(() => navigator.serviceWorker.controller)
+  // The page loses its connection like one in the background; the service worker keeps its own.
+  let asleep = false
+  const open = new Set<{ close(): Promise<void> }>()
+  await ada.routeWebSocket(/\/api\/ws/, (socket) => {
+    if (asleep) return void socket.close()
+    socket.connectToServer()
+    open.add(socket)
+  })
+  await ada.reload()
+  await expect(ada.getByRole('log').getByText('Hello there')).toBeVisible()
+  await expect(ada.getByText('Connecting')).toHaveCount(0)
+  asleep = true
+  for (const socket of open) await socket.close()
+  for (const text of ['one', 'two', 'three']) await write(deniz, text)
+  await expect(deniz.locator('.line').last().getByText('Sent')).toBeVisible()
+  await push(ada)
+  await expect(deniz.locator('.line').last().getByText('Delivered')).toBeVisible()
+  asleep = false
+  await ada.evaluate(() => window.dispatchEvent(new Event('focus')))
+  for (const text of ['one', 'two', 'three']) await expect(ada.getByRole('log').getByText(text, { exact: true })).toBeVisible()
+})

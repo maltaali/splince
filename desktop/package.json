@@ -1,7 +1,7 @@
 {
   "name": "@splince/desktop",
   "productName": "Splince",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": true,
   "description": "Splince, an end-to-end encrypted messenger",
   "homepage": "https://github.com/maltaali/splince",

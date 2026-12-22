@@ -551,6 +551,8 @@ export class Engine {
       case 'files':
       case 'once': {
         if (await this.#message(step, content.id)) return false
+        // Deleted on another device of ours before it got here.
+        if (event.ts <= (step.vault.get(`cleared/${chat.id}`)?.until ?? 0)) return false
         const message = this.#toMessage(chat, sender, content, event.ts)
         message.group = event.group
         message.seq = event.seq
@@ -1536,26 +1538,46 @@ export class Engine {
       if (chat.state === 'active') for (const id of chat.groups) await this.#greet(id)
   }
 
-  /** Deletes a chat here. `leave` also ends membership; others then remove us from the group. */
+  /** Deletes a chat on all our devices. `leave` also ends membership; others then remove us from the group. */
   async deleteChat(chatId: ChatId, leave: boolean) {
     const chat = await this.db.chat(chatId)
     if (!chat) return
     if (leave) for (const id of chat.groups) await this.#leave(id)
     await this.#step(async (step) => {
-      for (const message of await this.db.messages(chatId, Infinity, Infinity)) {
-        this.#dropMedia(step, message)
-        step.batch.deleteMessage(message.id)
-      }
-      const current = await this.db.chat(chatId)
-      step.change.chats.add(chatId)
-      if (!current || !current.groups.length || leave) {
-        step.batch.deleteChat(chatId)
-        step.change.messages.push({ chat: chatId, id: '' })
-        return
-      }
-      step.chats.set(chatId, { ...current, last: null, unread: 0, mentioned: false })
-      step.change.messages.push({ chat: chatId, id: '' })
+      const messages = await this.db.messages(chatId, Infinity, Infinity)
+      // Times given by the server, so another clock cannot make this reach into the future.
+      const until = Math.max(0, ...messages.filter((message) => message.seq !== null).map((message) => message.ts))
+      step.vault.set(`cleared/${chatId}`, { until, left: leave })
+      await this.#clear(step, chatId, Infinity, leave)
     })
+  }
+
+  /** Erases what a chat contains up to a point, and the chat itself if no group is behind it. */
+  async #clear(step: Step, chatId: ChatId, until: number, leave: boolean) {
+    const chat = await this.#chat(step, chatId)
+    if (!chat) return
+    if (leave)
+      for (const id of [...chat.groups]) {
+        const record = await this.db.group(id)
+        if (record) this.#leaveLocally(step, chat, record)
+      }
+    const messages = await this.db.messages(chatId, Infinity, Infinity)
+    const kept = leave ? [] : messages.filter((message) => message.ts > until)
+    for (const message of messages) {
+      if (kept.includes(message)) continue
+      this.#dropMedia(step, message)
+      step.messages.set(message.id, null)
+    }
+    step.change.messages.push({ chat: chatId, id: '' })
+    if (!chat.groups.length && !kept.length) {
+      step.chats.delete(chatId)
+      step.batch.deleteChat(chatId)
+      return
+    }
+    const last = kept.at(-1)
+    chat.last = last ? previewOf(last) : null
+    if (!last) chat.unread = 0
+    if (!chat.unread) delete chat.mentioned
   }
 
   async #leave(id: GroupId) {
@@ -1649,6 +1671,9 @@ export class Engine {
         const accepted =
           kind === 'contact' ? step.vault.contact(id).accepted : step.vault.get(`group/${id}`)?.accepted
         if (chat?.state === 'request' && accepted) chat.state = 'active'
+      } else if (kind === 'cleared') {
+        const cleared = step.vault.get(`cleared/${id}`)
+        if (cleared) await this.#clear(step, id, cleared.until, cleared.left)
       } else if (key === 'profile') {
         step.profiles[this.me] = step.vault.profile
         step.change.profiles = true

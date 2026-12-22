@@ -78,5 +78,5 @@
   .error { color: var(--red); font-size: 14px; }
   h2.label { margin: 26px 0 10px; }
   .mine { display: flex; gap: 18px; align-items: center; } .mine > div { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; } .mine p { font-size: 13px; line-height: 1.5; } .mine p span { display: block; }
-  footer { padding: 12px 20px max(16px, env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
+  footer { padding: 12px 20px max(16px, var(--bottom)); border-top: 1px solid var(--line); }
 </style>

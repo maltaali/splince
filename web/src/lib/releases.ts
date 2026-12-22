@@ -10,6 +10,22 @@ export interface Release {
 
 export const releases: readonly Release[] = [
   {
+    version: '1.1.1',
+    date: '2026-12-23',
+    notes: {
+      en: [
+        'Deleting a chat now removes it from all your devices. Each of them needs this version.',
+        'Messages that arrived while Splince was in the background appear as soon as you return.',
+        'Less empty space between the message box and the keyboard on iPhone.',
+      ],
+      tr: [
+        'Sildiğin sohbet artık tüm cihazlarından kaldırılıyor. Her birinin bu sürümü kullanması gerekir.',
+        'Splince arka plandayken gelen mesajlar, geri döndüğün anda görünüyor.',
+        'iPhone’da mesaj kutusu ile klavye arasındaki boşluk azaldı.',
+      ],
+    },
+  },
+  {
     version: '1.1.0',
     date: '2026-12-23',
     notes: {
