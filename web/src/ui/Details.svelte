@@ -52,11 +52,17 @@
       {#if chat.peer}<p class="muted small">{t('nickname')} · {t('nicknameHint')}</p>{/if}
     </div>
     {#if chat.peer}
+      {#if app.profiles[chat.peer]?.bio}<p class="bio selectable">{app.profiles[chat.peer].bio}</p>{/if}
       <button class="id mono" onclick={async () => { await navigator.clipboard.writeText(formatId(chat.peer!)); app.say(t('copied')) }}><span>{formatId(chat.peer)}</span><Icon name="copy" size={16} /></button>
       <p class="muted small">{t('idNote')}</p>
     {/if}
 
-    {#if chat.kind !== 'self'}<Switch label={t('notifications')} checked={!prefs.muted} onchange={(on) => app.attempt(() => engine.setChatPrefs(chat.id, { muted: !on }))} />{/if}
+    {#if group}
+      {const notify = $derived(prefs.muted ? 'none' : prefs.mentionsOnly ? 'mentions' : 'all')}
+      <h2 class="label">{t('notifications')}</h2>
+      <div class="segments">{#each [['all', 'notifyAll'], ['mentions', 'notifyMentions'], ['none', 'notifyNone']] as const as [value, label]}<button class={{ on: notify === value }} aria-pressed={notify === value} onclick={() => app.attempt(() => engine.setChatPrefs(chat.id, { muted: value === 'none', mentionsOnly: value === 'mentions' }))}>{t(label)}</button>{/each}</div>
+      {#if notify === 'mentions'}<p class="muted small">{t('notifyMentionsNote')}</p>{/if}
+    {:else if chat.kind !== 'self'}<Switch label={t('notifications')} checked={!prefs.muted} onchange={(on) => app.attempt(() => engine.setChatPrefs(chat.id, { muted: !on }))} />{/if}
     <button class="row" disabled={!admin || !active} onclick={() => (sheet = 'timer')}><span class="grow">{t('timer')}</span><span class="muted">{formatTimer(chat.timer, app.language)}</span></button>
 
     {#if group}
@@ -86,7 +92,7 @@
     <button class="btn primary wide" style="margin-top:18px" disabled={!chosen.length} onclick={() => { sheet = null; void app.attempt(() => engine.addPeople(chat.id, chosen)) }}>{t('addPeople')}</button></Sheet>
 {:else if sheet === 'remove'}
   <Sheet title={t(group && active ? 'leaveGroup' : 'deleteChat')} onclose={() => (sheet = null)}><p class="muted" style="margin-bottom:20px">{t(group && active ? 'leaveGroupNote' : 'deleteChatNote')}</p>
-    <button class="btn danger wide" onclick={() => { sheet = null; void app.attempt(() => engine.deleteChat(chat.id, group && active)) }}>{t(group && active ? 'leaveGroup' : 'deleteChat')}</button></Sheet>
+    <button class="btn danger wide" onclick={() => { sheet = null; void app.deleteChat(chat, group && active) }}>{t(group && active ? 'leaveGroup' : 'deleteChat')}</button></Sheet>
 {/if}
 
 <style>
@@ -94,7 +100,7 @@
   .body { flex: 1; min-height: 0; padding: 0 20px 32px; }
   .top { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 0 20px; }
   .name { width: 100%; text-align: center; font: 700 24px/1.3 var(--font); letter-spacing: -.02em; margin-top: 8px; border-bottom: 1px solid transparent; } .name:focus { border-color: var(--ink); outline: none; } .name::placeholder { color: var(--ink); }
-  .small { font-size: 13px; } .id { width: 100%; display: flex; justify-content: space-between; align-items: center; font-size: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r); margin-bottom: 8px; min-height: 44px; }
+  .small { font-size: 13px; } .bio { text-align: center; overflow-wrap: anywhere; } .id { width: 100%; display: flex; justify-content: space-between; align-items: center; font-size: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r); margin-bottom: 8px; min-height: 44px; }
   h2 { margin: 28px 0 6px; } .plus { width: 38px; height: 38px; border-radius: 50%; border: 1px solid var(--ink); display: grid; place-items: center; }
   .end { margin-top: 28px; border-top: 1px solid var(--line); } .red { color: var(--red); }
 </style>

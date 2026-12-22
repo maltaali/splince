@@ -154,13 +154,19 @@ export const BARS = 40
 
 export class Recorder {
   readonly #recorder: MediaRecorder
+  /** A second take in WebM, only for listening in between: an unfinished MP4 often cannot be played. */
+  readonly #draft: MediaRecorder | null
+  readonly #draftChunks: Blob[] = []
   readonly #stream: MediaStream
   readonly #context = new AudioContext()
   readonly #analyser: AnalyserNode
   readonly #chunks: Blob[] = []
   readonly #levels: number[] = []
-  readonly #startedAt = Date.now()
   readonly #timer: ReturnType<typeof setInterval>
+  /** Milliseconds recorded before the current stretch, and when that began; null while paused. */
+  #before = 0
+  #since: number | null = Date.now()
+  #closed = false
 
   private constructor(stream: MediaStream, onLevel: (level: number, seconds: number) => void) {
     this.#stream = stream
@@ -169,10 +175,17 @@ export class Recorder {
     this.#recorder = new MediaRecorder(stream, { mimeType: type, audioBitsPerSecond: 40_000 })
     this.#recorder.ondataavailable = ({ data }) => this.#chunks.push(data)
     this.#recorder.start()
+    const webm = 'audio/webm;codecs=opus'
+    this.#draft = type === 'audio/mp4' && MediaRecorder.isTypeSupported(webm) ? new MediaRecorder(stream, { mimeType: webm, audioBitsPerSecond: 40_000 }) : null
+    if (this.#draft) {
+      this.#draft.ondataavailable = ({ data }) => this.#draftChunks.push(data)
+      this.#draft.start()
+    }
     this.#analyser = this.#context.createAnalyser()
     this.#analyser.fftSize = 1024
     this.#context.createMediaStreamSource(stream).connect(this.#analyser)
     this.#timer = setInterval(() => {
+      if (this.#since === null) return
       const samples = new Float32Array(this.#analyser.fftSize)
       this.#analyser.getFloatTimeDomainData(samples)
       const level = Math.min(1, Math.max(...samples.map(Math.abs)) * 1.6)
@@ -186,34 +199,78 @@ export class Recorder {
   }
 
   get seconds() {
-    return (Date.now() - this.#startedAt) / 1000
+    return (this.#before + (this.#since === null ? 0 : Date.now() - this.#since)) / 1000
+  }
+  /** Once closed, a recording can be heard and sent but not continued. */
+  get closed() {
+    return this.#closed
+  }
+
+  pause() {
+    if (this.#since === null) return
+    this.#before += Date.now() - this.#since
+    this.#since = null
+    this.#recorder.pause()
+    this.#draft?.pause()
+    this.#stream.getTracks().forEach((track) => (track.enabled = false))
+  }
+  resume() {
+    if (this.#since !== null || this.#closed) return
+    this.#stream.getTracks().forEach((track) => (track.enabled = true))
+    this.#recorder.resume()
+    this.#draft?.resume()
+    this.#since = Date.now()
+  }
+
+  #blob = () => new Blob(this.#chunks, { type: this.#recorder.mimeType.split(';')[0] })
+
+  /** What a paused recording sounds like so far. Not every browser can play an unfinished one. */
+  async preview(): Promise<Blob> {
+    if (this.#closed) return this.#blob()
+    const source = this.#draft ?? this.#recorder
+    const written = new Promise((resolve) => source.addEventListener('dataavailable', resolve, { once: true }))
+    source.requestData()
+    await written
+    return this.#draft ? new Blob(this.#draftChunks, { type: 'audio/webm' }) : this.#blob()
+  }
+
+  /** Completes the recording and lets go of the microphone. */
+  async close(): Promise<Blob> {
+    if (!this.#closed) {
+      this.pause()
+      this.#closed = true
+      const stopped = new Promise((resolve) => (this.#recorder.onstop = resolve))
+      this.#recorder.stop()
+      await stopped
+      this.#release()
+    }
+    return this.#blob()
   }
 
   #release() {
     clearInterval(this.#timer)
+    if (this.#draft && this.#draft.state !== 'inactive') this.#draft.stop()
     this.#stream.getTracks().forEach((track) => track.stop())
     void this.#context.close()
   }
 
-  async finish(): Promise<Prepared> {
-    const duration = this.seconds
-    const stopped = new Promise((resolve) => (this.#recorder.onstop = resolve))
-    this.#recorder.stop()
-    await stopped
-    this.#release()
-    const mime = this.#recorder.mimeType.split(';')[0]
+  /** Loudness curve, 0–31 per bar. */
+  get wave(): number[] {
     const size = this.#levels.length / BARS
-    const wave = Array.from({ length: BARS }, (_, bar) => {
+    return Array.from({ length: BARS }, (_, bar) => {
       const part = this.#levels.slice(Math.floor(bar * size), Math.max(Math.floor((bar + 1) * size), Math.floor(bar * size) + 1))
       return Math.round(Math.max(0, ...part) * 31)
     })
-    return {
-      blob: new Blob(this.#chunks, { type: mime }),
-      info: { name: `voice.${mime.split('/')[1]}`, mime, duration, wave },
-    }
+  }
+
+  async finish(): Promise<Prepared> {
+    const blob = await this.close()
+    return { blob, info: { name: `voice.${blob.type.split('/')[1]}`, mime: blob.type, duration: this.seconds, wave: this.wave } }
   }
 
   cancel() {
+    if (this.#closed) return
+    this.#closed = true
     this.#recorder.stop()
     this.#release()
   }

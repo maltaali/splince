@@ -76,7 +76,8 @@ deploy/pm2.sh setup
 
 Then route your domain to `http://localhost:8080`, or the port you chose, in your tunnel or reverse proxy. For a proxy other than Cloudflare,
 set `TRUST_PROXY=forwarded` in `.env`. Data is in `data/`. `deploy/pm2.sh update`, `backup` and `restore` replace the commands of
-`splincectl`, and archives work with both. After editing `.env`, run `deploy/pm2.sh setup` again; it asks nothing twice.
+`splincectl`, and archives work with both, except encrypted ones. For a nightly copy in another place, see
+[Encrypted backups to another place](#encrypted-backups-to-another-place-pm2). After editing `.env`, run `deploy/pm2.sh setup` again; it asks nothing twice.
 
 If other apps need an older Node.js, install a second version and put `SPLINCE_NODE=/path/to/node` in front of the commands. `npm`
 must then come from that version too. Never start more than one instance: connections live in the memory of the process.
@@ -191,6 +192,33 @@ sudo systemctl enable --now splince-backup.timer
 
 To move to another machine, install Docker, clone the repository, copy an archive over and run
 `./splincectl restore <file>`. Settings are restored too if there is no `.env` yet. Stop the old server first.
+
+### Encrypted backups to another place (PM2)
+
+`deploy/pm2.sh offsite` saves an encrypted copy every night at 03:30, to a folder on another disk or to any storage that
+[rclone](https://rclone.org/) supports. It needs `gpg`, `cron` and, for a remote, rclone with that remote already created by `rclone config`.
+
+```sh
+deploy/pm2.sh offsite /mnt/usb/splince      # a folder that exists, on another disk
+deploy/pm2.sh offsite mydrive:splince       # or an rclone remote
+deploy/pm2.sh offsite status                # target, last success, last error
+deploy/pm2.sh offsite run                   # save one now
+deploy/pm2.sh offsite off                   # stop; the key and all backups stay
+```
+
+The first command creates a key in `.backup-key`, shows it once and saves a first backup. The nightly run is added to your crontab only
+if that worked. **Write the key down and keep it somewhere other than the server.** If the server is lost and the key with it, nobody can
+open the backups. The key and the storage account belong to you, the owner of the server; Splince has no copy of either.
+
+Give the backups a folder of their own. The newest 14 are kept (`BACKUP_KEEP`) and other files are left alone. Uploaded files are not
+included, because they are temporary and can be large; after a restore, files that were not downloaded yet are missing. Set
+`BACKUP_FILES=yes` in `.env` to include them. Each backup is read back once to check it, so a remote sees it uploaded and downloaded.
+
+If the disk is not mounted, nothing is written and `status` shows the error. Nobody is notified, so look at `status` now and then.
+
+To restore, copy the file to the server, for a remote with `rclone copy mydrive:splince/<file> .`, then run
+`deploy/pm2.sh restore <file>`. It uses `.backup-key` if that opens the file and asks for the key otherwise. `splincectl` cannot read
+these files; decrypt them first with `gpg --output backup.tar.gz --decrypt <file>`.
 
 The server's backup cannot restore a user's account: keys exist only on the users' devices and in their recovery phrase.
 

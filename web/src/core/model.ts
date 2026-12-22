@@ -28,28 +28,46 @@ export interface Profile {
   name: string
   /** Small WebP image as base64url, or empty. */
   avatar: string
+  /** A few words about themselves, shown under the name. */
+  bio?: string
 }
 
-export interface TextContent {
+/** Who a text mentions, and the words that do it. Those are the person's own name, never a nickname. */
+export type Mentions = Record<AccountId, string>
+
+interface Written {
+  id: string
+  text: string
+  reply?: string
+  ttl?: number
+  /** Passed on from another chat. Says nothing about where it came from. */
+  forwarded?: true
+  mentions?: Mentions
+}
+export interface TextContent extends Written {
   t: 'text'
-  id: string
-  text: string
-  reply?: string
-  ttl?: number
 }
-export interface FileContent {
+export interface FileContent extends Written {
   t: 'files'
-  id: string
   files: FileRef[]
-  text: string
-  reply?: string
+}
+/**
+ * A photo, video or voice message to be opened a single time. A kind of its own rather than a flag: versions that
+ * do not know it must refuse it instead of keeping it like any other picture.
+ */
+export interface OnceContent {
+  t: 'once'
+  id: string
+  file: FileRef
   ttl?: number
 }
-export type VisibleContent = TextContent | FileContent
+export type VisibleContent = TextContent | FileContent | OnceContent
 
 export type Content =
   | VisibleContent
-  | { t: 'edit'; id: string; text: string }
+  | { t: 'edit'; id: string; text: string; mentions?: Mentions }
+  /** Tells the sender, and our own other devices, that a view-once file was opened. */
+  | { t: 'opened'; id: string }
   | { t: 'delete'; id: string }
   | { t: 'react'; id: string; emoji: string }
   /** Watermarks: everything up to these log positions was delivered / read. */
@@ -117,6 +135,8 @@ export interface Chat {
   state: ChatState
   /** Groups backing this chat. Only a direct chat can have several, see `preferredGroup`. */
   groups: GroupId[]
+  /** The group the other person last wrote to in a direct chat, so one they do receive. */
+  heard?: GroupId
   /** The other person in a direct chat. */
   peer?: AccountId
   /** Who added us, while `state` is `request`. */
@@ -131,6 +151,8 @@ export interface Chat {
   /** Sort key: time of the last visible activity. */
   ts: number
   unread: number
+  /** Something unread mentions or answers us. */
+  mentioned?: boolean
   /** Per account: highest delivered / read position for each backing group. */
   marks: Record<GroupId, Record<AccountId, { d: number; r: number }>>
 }
@@ -139,7 +161,7 @@ export interface Preview {
   id: string
   sender: AccountId
   text: string
-  kind: 'text' | 'image' | 'video' | 'audio' | 'voice' | 'file' | 'deleted' | 'notice' | 'call'
+  kind: 'text' | 'image' | 'video' | 'audio' | 'voice' | 'file' | 'deleted' | 'notice' | 'call' | 'once'
   notice?: Notice
 }
 
@@ -170,11 +192,15 @@ export interface Message {
   body:
     | { t: 'text'; text: string }
     | { t: 'files'; files: FileRef[]; text: string }
+    /** `file` is gone once it was opened, and on the sender's side once it was sent. */
+    | { t: 'once'; file: FileRef | null; kind: 'photo' | 'video' | 'voice'; opened: AccountId[] }
     | { t: 'deleted' }
     | { t: 'notice'; notice: Notice }
     /** `seconds` is null while ringing, 0 if the call was never answered. */
     | { t: 'call'; seconds: number | null }
   reply?: string
+  forwarded?: true
+  mentions?: Mentions
   edited?: boolean
   reactions: Record<string, AccountId[]>
   /** Time at which the message is erased. */
@@ -204,6 +230,8 @@ export interface ChatPrefs {
   muted: boolean
   pinned: boolean
   archived: boolean
+  /** In a group that is not muted: tell only about messages that mention or answer us. */
+  mentionsOnly: boolean
 }
 
 export type Theme = 'system' | 'light' | 'dark'
@@ -217,6 +245,8 @@ export interface Preferences {
   previews: 'full' | 'name' | 'none'
   /** Default disappearing-message timer for new chats, in seconds. */
   timer: number
+  /** Whose first message or invitation gets through. Everyone else is turned away without a word. */
+  reach: 'everyone' | 'groups' | 'contacts'
 }
 
 export const defaultPreferences: Preferences = {
@@ -225,9 +255,10 @@ export const defaultPreferences: Preferences = {
   relayCalls: false,
   previews: 'name',
   timer: 0,
+  reach: 'everyone',
 }
 export const defaultContact: Contact = { name: '', accepted: false, blocked: false }
-export const defaultChatPrefs: ChatPrefs = { muted: false, pinned: false, archived: false }
+export const defaultChatPrefs: ChatPrefs = { muted: false, pinned: false, archived: false, mentionsOnly: false }
 
 /** Something the user should be told about if they are not looking. */
 export interface Alert {

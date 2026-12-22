@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { after, before, test } from 'node:test'
 import { b64, random, randomId, utf8 } from '../src/core/bytes.ts'
 import { imageEdge, readContent } from '../src/core/content.ts'
+import { releases, releasesSince } from '../src/lib/releases.ts'
 import { withoutMetadata } from '../src/lib/media.ts'
 import { Client, sleep, startServer, until } from './harness.ts'
 
@@ -143,4 +144,20 @@ test('a server restored from an old backup is noticed, and the chat goes on', as
   await ece.sees(`d:${ada.id}`, 'two')
   const messages = await ece.db.messages(`d:${ada.id}`)
   assert.ok(messages.some(({ body }) => body.t === 'notice' && body.notice.n === 'gap'))
+})
+
+test('names cannot hide or reverse what they say', () => {
+  const file = { blob: randomId(), key: b64(random(32)), parts: 1, size: 5, name: 'photo\u202Egpj.exe\n', mime: 'image/png', expires: 1 }
+  const content = read({ t: 'files', id: randomId(), text: '', files: [file] })
+  assert.equal(content.t === 'files' && content.files[0]!.name, 'photogpj.exe')
+  assert.deepEqual(read({ t: 'profile', name: 'Ada\u2066\u0007 🌿', avatar: '' }), { t: 'profile', name: 'Ada 🌿', avatar: '' })
+})
+
+test('release notes are complete and shown from the version last seen', () => {
+  const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }
+  assert.equal(releases[0]!.version, version)
+  for (const { notes } of releases) assert.equal(notes.en.length, notes.tr.length)
+  const all = ['1.10.0', '1.9.1', '1.9.0'].map((version) => ({ version, notes: { en: [], tr: [] } }))
+  assert.deepEqual(releasesSince('1.9.0', all).map(({ version }) => version), ['1.10.0', '1.9.1'])
+  assert.deepEqual(releasesSince('1.10.0', all), [])
 })

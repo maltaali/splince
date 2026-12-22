@@ -1,8 +1,9 @@
 # Design
 
 Splince is part of [maltasphere](https://maltasphere.com) and uses its tokens unchanged (`web/src/styles/maltasphere.css`):
-warm paper and ink, red, yellow and sea, Schibsted Grotesk for words, IBM Plex Mono for labels, times and ids, 2 px corners,
-hairlines, pill buttons.
+warm paper and ink, red, yellow and sea, Schibsted Grotesk for words, IBM Plex Mono for labels, times and ids, hairlines, pill buttons.
+Only the corners differ: what floats or is touched (bubbles, menus, dialogs, fields, cards) is rounded by `--r`, `--r-bubble` and
+`--r-sheet` in `app.css`. Panels, lists, lines and the stripe stay straight.
 
 ## The strands
 

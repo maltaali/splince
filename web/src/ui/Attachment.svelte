@@ -94,7 +94,7 @@
 {/if}
 
 <style>
-  .visual { position: relative; display: block; width: var(--w); max-width: 100%; overflow: hidden; border-radius: 1px; background: #20211E; color: #ECEBE6; }
+  .visual { position: relative; display: block; width: var(--w); max-width: 100%; overflow: hidden; border-radius: calc(var(--r-bubble) - 4px); background: #20211E; color: #ECEBE6; }
   img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
   .blur { filter: blur(14px); transform: scale(1.15); } .full { animation: appear 350ms ease-out; }
   .play { position: absolute; inset: 0; margin: auto; width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; background: #ECEBE6; color: #131412; }

@@ -3,6 +3,8 @@ dist/
 data/
 backups/
 .env
+.env.new
+.backup-key
 crates/mls/target/
 android/.gradle/
 android/**/build/

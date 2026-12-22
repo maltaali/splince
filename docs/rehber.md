@@ -56,6 +56,7 @@ Mesajların okunabilir hâli `data/` içinde de yoktur; o, tarayıcının veya m
 | Ne | Kaybolursa |
 | --- | --- |
 | Homeserver'daki `.env`, `data/` ve `backups/` | Sunucu ayarları ve verileri geri gelmez |
+| Homeserver'daki `.backup-key` (gece yedeğinin anahtarı) | Şifreli yedekler açılamaz |
 | Android anahtar dosyası (`.jks`) ve parolası | Kurulu APK'ların üzerine güncelleme yüklenemez |
 | Kendi 12 kelimen | Cihazını da kaybedersen kimliğin geri gelmez |
 
@@ -130,6 +131,7 @@ değilse `pm2 startup` çalıştırıp yazdığı komutu uygula.
 | `./deploy/pm2.sh update` | Yedek alır, yeni sürümü indirir ve ona geçer |
 | `./deploy/pm2.sh backup` | Yedek alır |
 | `./deploy/pm2.sh restore backups/dosya-adı.tar.gz` | Yedeği geri yükler |
+| `./deploy/pm2.sh offsite <hedef>` | Her gece başka bir yere şifreli yedek alır, [aşağıda](#her-gece-başka-yere-şifreli-yedek) |
 | `./deploy/pm2.sh close "Splince kimliği"` | Kötüye kullanan bir hesabı kalıcı olarak kapatır |
 
 #### Kaydı açmak ve kapatmak
@@ -148,6 +150,34 @@ Davet kodunu değiştirmek için `.env` içindeki `INVITE_CODE` satırını düz
 
 Herkese açıkken hesap başına sınırlar devreye girer. `MIN_FREE_GB` diskte her zaman boş kalacak yeri, `FILE_RATE_MBIT` dosyaların
 kullanabileceği en yüksek hızı belirler. Ayrıntılar: [self-hosting.md](self-hosting.md#open-registration).
+
+#### Her gece başka yere şifreli yedek
+
+Homeserver'ın diski bozulursa `backups/` da onunla gider. Bu yüzden yedeğin bir kopyası başka bir yerde durmalı: başka bir diskte
+veya [rclone](https://rclone.org/) ile bağlandığın bir bulut hesabında. rclone kullanacaksan önce `rclone config` ile hesabını ekle.
+
+| Komut | İş |
+| --- | --- |
+| `./deploy/pm2.sh offsite /mnt/usb/splince` | Başka bir diskteki klasöre kurar. Klasör önceden var olmalı. |
+| `./deploy/pm2.sh offsite bulut:splince` | rclone'da `bulut` adını verdiğin hesaba kurar |
+| `./deploy/pm2.sh offsite status` | Hedefi, son başarılı yedeği ve son hatayı gösterir |
+| `./deploy/pm2.sh offsite run` | Hemen bir yedek alır |
+| `./deploy/pm2.sh offsite off` | Gece yedeğini kapatır, anahtar ve yedekler kalır |
+| `cat .backup-key` | Anahtarı yeniden gösterir |
+| `./deploy/pm2.sh restore dosya-adı.tar.gz.gpg` | Şifreli yedeği geri yükler, gerekirse anahtarı sorar |
+
+Kurulum bir anahtar oluşturur, bir kez gösterir ve ilk yedeği hemen alır. Çalışırsa her gece 03:30'da tekrarlar.
+
+- Başka bir diskin veya bulut hesabın henüz yoksa geçici olarak Splince'in içinde bir klasör kullanabilirsin:
+  `mkdir -p backups/nightly && ./deploy/pm2.sh offsite "$PWD/backups/nightly"`. Bu, yanlışlıkla silinen veya bozulan verileri
+  geri getirir ama **disk bozulursa yedekler de gider**. Hedefi sonra değiştirmek için `offsite` komutunu yeni hedefle bir kez daha çalıştır.
+- **Anahtarı bir yere yaz ve homeserver'dan başka bir yerde sakla**, örneğin parola yöneticinde veya kâğıtta. Homeserver giderse ve
+  anahtar yalnızca oradaysa yedekleri kimse açamaz.
+- Anahtar da hedefteki hesap da sunucunun sahibine, yani sana aittir. Splince'te bunların bir kopyası yoktur.
+- Yedekler için ayrı bir klasör kullan. Son 14 yedek kalır (`BACKUP_KEEP`), başka dosyalara dokunulmaz.
+- Yüklenen dosyalar yedeğe girmez, çünkü geçicidirler ve çok yer tutabilirler. İstersen `.env` dosyasına `BACKUP_FILES=yes` yaz.
+- Hata olursa sana haber gelmez. Arada bir `offsite status` çalıştır.
+- Bulut hesabındaki yedeği önce indir: `rclone copy bulut:splince/dosya-adı.tar.gz.gpg .`
 
 `pm2 scale` veya cluster modu kullanma: Splince tek süreç olarak çalışmalıdır.
 
@@ -171,6 +201,7 @@ adım adım yazıyor. Docker'da servis adresi tam olarak `http://splince:8080` o
 | `.env` | Sunucunun ayarları ve gizli anahtarları. **Kimseyle paylaşma.** Değiştirince PM2'de `./deploy/pm2.sh setup`, Docker'da `./splincectl start`. |
 | PM2'de `data/` klasörü, Docker'da `data` alanı | **Gerçek veriler:** şifreli mesajlar, dosyalar, bildirim anahtarları. Silme, elle düzenleme. |
 | `backups/` | Yedekler. Bir kopyasını başka bir diskte tut. |
+| `.backup-key` | Şifreli gece yedeğinin anahtarı. Silme; bir kopyasını homeserver'dan başka bir yerde sakla. |
 | Geri kalan her şey | Kod. Güncellemeyle değişir. |
 
 Kullanıcıların mesaj anahtarları sunucuda değildir. Sunucu yedeği, 12 kelimesini kaybeden birinin kimliğini geri getiremez.

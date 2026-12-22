@@ -15,6 +15,10 @@ export function formatDay(ts: number, language: Language): string {
   return new Intl.DateTimeFormat(language, { day: 'numeric', month: 'long', year: 'numeric' }).format(ts)
 }
 
+/** A calendar day such as 2026-12-23, the same everywhere. */
+export const formatDate = (date: string, language: Language) =>
+  new Intl.DateTimeFormat(language, { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(date))
+
 /** For lists: the time today, otherwise the day. */
 export function formatShort(ts: number, language: Language, now: number): string {
   if (day(ts) === day(now)) return formatTime(ts, language)
@@ -55,7 +59,7 @@ export function noticeText(notice: Notice): string {
 }
 
 const KINDS: Partial<Record<string, StringKey>> = {
-  image: 'photo', video: 'video', audio: 'audio', voice: 'voiceMessage', file: 'file', deleted: 'deleted', call: 'callEnded',
+  image: 'photo', video: 'video', audio: 'audio', voice: 'voiceMessage', file: 'file', deleted: 'deleted', once: 'once', call: 'callEnded',
 }
 
 export function previewText(chat: Chat): string {

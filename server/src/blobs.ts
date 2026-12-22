@@ -110,7 +110,10 @@ export class Blobs {
   async read(blob: string, part: number): Promise<{ size: number; open: () => ReadStream }> {
     if (this.#find(blob, part).uploader !== null) throw new ApiError('not_found')
     const file = join(this.#dir, blob, String(part))
-    const { size } = await stat(file)
+    // Encrypted backups leave files out, so after a restore a row can be all there is.
+    const { size } = await stat(file).catch((error: NodeJS.ErrnoException) => {
+      throw error.code === 'ENOENT' ? new ApiError('not_found') : error
+    })
     return { size, open: () => createReadStream(file) }
   }
 

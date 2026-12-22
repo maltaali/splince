@@ -80,12 +80,12 @@ export async function openSession(passphrase?: string): Promise<Opening> {
   await init()
   if (!(await Vessel.exists())) return { state: 'none' }
   const vessel = await Vessel.open()
-  const record = await vessel.read()
-  if (!record) {
-    vessel.db.close()
-    return { state: 'none' }
-  }
   try {
+    const record = await vessel.read()
+    if (!record) {
+      vessel.db.close()
+      return { state: 'none' }
+    }
     const rawKey = await rawKeyOf(record, passphrase)
     if (!rawKey) {
       vessel.db.close()

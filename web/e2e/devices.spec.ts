@@ -88,3 +88,41 @@ test('the app opens without a connection', async ({ browser }) => {
   await deniz.reload()
   await expect(deniz.getByRole('log').getByText('Hello there')).toBeVisible()
 })
+
+test('what changed is shown once after an update, and not to newcomers', async ({ browser }) => {
+  const page = await join(browser, 'Deniz')
+  const notes = page.getByRole('dialog', { name: 'What’s new' })
+  await expect(notes).toBeHidden()
+  // What version 1.0.0 leaves behind.
+  await page.evaluate(() => {
+    const { seenVersion: _, ...old } = JSON.parse(localStorage.getItem('splince-settings')!)
+    localStorage.setItem('splince-settings', JSON.stringify(old))
+  })
+  await page.reload()
+  await expect(notes).toBeVisible()
+  await page.screenshot({ path: 'test-results/notes.png' })
+  await notes.getByRole('button', { name: 'Done' }).click()
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Chats' })).toBeVisible()
+  await expect(notes).toBeHidden()
+  await settings(page, 'About')
+  await page.getByRole('button', { name: 'What’s new' }).click()
+  await expect(notes).toBeVisible()
+})
+
+test('data that cannot be opened leads to a way out', async ({ browser }) => {
+  const page = await open(browser)
+  await page.evaluate(() => new Promise<void>((resolve) => {
+    const request = indexedDB.open('splince', 1)
+    request.onupgradeneeded = () => request.result.createObjectStore('foreign')
+    request.onsuccess = () => (request.result.close(), resolve())
+  }))
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Splince can’t open its data' })).toBeVisible()
+  await page.screenshot({ path: 'test-results/broken.png' })
+  const erase = page.getByRole('button', { name: 'Erase this device' })
+  await erase.hover()
+  await page.mouse.down()
+  await expect(page.getByRole('button', { name: 'Get started' })).toBeVisible()
+  await page.mouse.up()
+})

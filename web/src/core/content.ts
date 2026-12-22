@@ -6,7 +6,7 @@
  * optional details that are off are dropped.
  */
 import { text, unb64 } from './bytes.ts'
-import type { Content, FileRef } from './model.ts'
+import type { Content, FileRef, Mentions } from './model.ts'
 
 type Loose = Record<string, unknown>
 
@@ -17,14 +17,23 @@ const isObject = (value: unknown): value is Loose =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 const string = (value: unknown, max: number): string =>
   typeof value === 'string' ? value.slice(0, max) : refuse('not a text')
+/**
+ * Names stand between other words. Direction marks could turn "exe.jpg" around or rewrite the
+ * sentence they appear in, and control characters have no business there.
+ */
+export const cleanName = (name: string): string =>
+  name.replace(/[\p{Cc}\u2028\u2029\u202A-\u202E\u2066-\u2069]/gu, '')
+const label = (value: unknown, max: number): string => cleanName(string(value, max))
 const number = (value: unknown, min: number, max: number): number =>
   typeof value === 'number' && value >= min && value <= max ? value : refuse('not a number in range')
 const matching = (value: unknown, pattern: RegExp): string =>
   typeof value === 'string' && pattern.test(value) ? value : refuse('malformed value')
 
 const ID = /^[\w-]{8,64}$/
+const ACCOUNT = /^[0-9A-Z]{25}$/
 const BASE64 = /^[\w-]*$/
 const EMOJI = /[\p{Extended_Pictographic}\p{Regional_Indicator}⃣]/u
+export const BIO_LENGTH = 80
 const YEAR = 366 * 86_400
 
 /** `undefined` instead of an error, for details the message can do without. */
@@ -76,7 +85,7 @@ function readFile(value: unknown): FileRef {
     key: matching(value.key, /^[\w-]{43}$/),
     parts: number(value.parts, 1, 100_000),
     size: number(value.size, 0, 2 ** 40),
-    name: string(value.name, 200),
+    name: label(value.name, 200),
     mime: string(value.mime, 100),
     expires: number(value.expires, 0, 2 ** 45),
   }
@@ -91,6 +100,17 @@ function readFile(value: unknown): FileRef {
   return file
 }
 
+/** Names in a text. Only what stands behind an @ can be marked, or a sender could mark anything. */
+function readMentions(value: unknown): { mentions?: Mentions } {
+  if (!isObject(value)) return {}
+  const entries = Object.entries(value)
+    .filter((entry): entry is [string, string] => ACCOUNT.test(entry[0]) && typeof entry[1] === 'string')
+    .map(([account, name]): [string, string] => [account, cleanName(name.slice(0, 61))])
+    .filter(([, name]) => /^@\S/.test(name))
+    .slice(0, 50)
+  return entries.length ? { mentions: Object.fromEntries(entries) } : {}
+}
+
 export function readContent(bytes: Uint8Array): Content {
   const value: unknown = JSON.parse(text(bytes))
   if (!isObject(value)) return refuse('not an object')
@@ -103,14 +123,23 @@ export function readContent(bytes: Uint8Array): Content {
         text: string(value.text, 100_000),
         ...(value.reply === undefined ? {} : { reply: matching(value.reply, ID) }),
         ...(value.ttl === undefined ? {} : { ttl: number(value.ttl, 0, YEAR) }),
+        ...(value.forwarded === true ? { forwarded: true as const } : {}),
+        ...readMentions(value.mentions),
       }
       if (value.t === 'text') return { t: 'text', ...common }
       if (!Array.isArray(value.files) || !value.files.length || value.files.length > 30)
         return refuse('no files')
       return { t: 'files', ...common, files: value.files.map(readFile) }
     }
+    case 'once': {
+      const { preview: _, ...file } = readFile(value.file)
+      if (!/^(image|video|audio)\//.test(file.mime)) return refuse('nothing to look at or listen to')
+      return { t: 'once', id: id(), file, ...(value.ttl === undefined ? {} : { ttl: number(value.ttl, 0, YEAR) }) }
+    }
+    case 'opened':
+      return { t: 'opened', id: id() }
     case 'edit':
-      return { t: 'edit', id: id(), text: string(value.text, 100_000) }
+      return { t: 'edit', id: id(), text: string(value.text, 100_000), ...readMentions(value.mentions) }
     case 'delete':
       return { t: 'delete', id: id() }
     case 'react': {
@@ -123,20 +152,23 @@ export function readContent(bytes: Uint8Array): Content {
         delivered: number(value.delivered, 0, Number.MAX_SAFE_INTEGER),
         read: number(value.read, 0, Number.MAX_SAFE_INTEGER),
       }
-    case 'profile':
+    case 'profile': {
+      const bio = maybe(() => label(value.bio, BIO_LENGTH))?.trim()
       return {
         t: 'profile',
-        name: string(value.name, 60),
+        name: label(value.name, 60),
         avatar: isSmallImage(value.avatar, 24_000) ? value.avatar : '',
+        ...(bio ? { bio } : {}),
       }
+    }
     case 'names': {
       const names = isObject(value.names) ? Object.entries(value.names) : []
       return {
         t: 'names',
         names: Object.fromEntries(
           names
-            .filter(([account, name]) => /^[0-9A-Z]{25}$/.test(account) && typeof name === 'string')
-            .map(([account, name]) => [account, (name as string).slice(0, 60)]),
+            .filter(([account, name]) => ACCOUNT.test(account) && typeof name === 'string')
+            .map(([account, name]) => [account, label(name, 60)]),
         ),
       }
     }

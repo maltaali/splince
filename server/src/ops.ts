@@ -250,9 +250,10 @@ export function createDispatch({ config, db, accounts, groups, hub, pusher, blob
         return {}
       }),
 
-    'voice.join': signedIn({ group }, async ({ group }, { device }, caller) => {
+    'voice.join': signedIn({ group }, async ({ group }, { account, device }, caller) => {
       const connection = requireConnection(caller)
       groups.requireMember(group, device)
+      if (config.turn) limits.spend('relay', account)
       const ice = await iceServers(config)
       // Fetching credentials took time in which the socket or the membership may have ended.
       if (connection.socket.readyState !== connection.socket.OPEN) throw new ApiError('unauthorized')

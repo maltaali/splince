@@ -4,20 +4,31 @@ import { unb64 } from '../core/bytes.ts'
 import { download, upload } from '../core/files.ts'
 import { ActionError, type Change, type EphemeralEvent, RING_TIME } from '../core/engine.ts'
 import { createSecrets, identityOf, newPhrase, phraseOf, type Secrets } from '../core/identity.ts'
-import type { Alert, Chat, ChatId, FileRef, Message, Profile, Theme } from '../core/model.ts'
+import type { Alert, Chat, ChatId, FileRef, Mentions, Message, Profile, Theme } from '../core/model.ts'
 import { Network, Offline, ServerError, type Status } from '../core/net.ts'
 import { accountsOf } from '../core/policy.ts'
 import { emptyVault, Vault } from '../core/vault.ts'
 import { answerLink, type LinkPackage, LinkRequest } from './link.ts'
 import { type Prepared, safeType } from './media.ts'
+import type { Candidate } from './mentions.ts'
 import { describeAlerts, nameOf, setBadge, showNotice, unreadTotal } from './notify.ts'
+import { type Release, releases, releasesSince } from './releases.ts'
 import { createSession, eraseDevice, isBundled, openSession, serverOrigin, type Session } from './session.ts'
 import { chime, ringtone } from './sounds.ts'
 import { detectLanguage, type Language, type StringKey, translate } from './strings.ts'
 import { Voice } from './voice.svelte.ts'
 import { sweep } from './wave.ts'
 
-export type Phase = 'loading' | 'welcome' | 'locked' | 'ready'
+/** What can accompany a message besides its text. */
+export interface Extra {
+  reply?: string
+  mentions?: Mentions
+  forwarded?: true
+  /** Only for a single photo, video or voice message. */
+  once?: boolean
+}
+
+export type Phase = 'loading' | 'failed' | 'welcome' | 'locked' | 'ready'
 export type Panel = 'none' | 'new' | 'settings' | 'details'
 
 /** Settings that belong to this device only and are needed before anything is decrypted. */
@@ -29,6 +40,8 @@ interface LocalSettings {
   lockAfter: number
   phraseSaved: boolean
   contentProtection: boolean
+  /** The version whose release notes were last seen. Missing in 1.0.0, which had none. */
+  seenVersion?: string
 }
 
 const SETTINGS = 'splince-settings'
@@ -47,6 +60,8 @@ export class App {
   hasLock = $state(false)
   revoked = $state(false)
   updateReady = $state(false)
+  /** Release notes to show, after an update or on request. */
+  notes = $state.raw<readonly Release[]>([])
   toast = $state<{ text: string; id: number } | null>(null)
 
   me = $state('')
@@ -89,6 +104,10 @@ export class App {
   avatar = (account: AccountId): string => this.profiles[account]?.avatar ?? ''
   chatName = (chat: Chat): string =>
     chat.kind === 'self' ? this.t('self') : chat.peer ? this.name(chat.peer) : chat.name
+  /** How a person is mentioned: by their own name, because a nickname is nobody else's business. */
+  mentionable = (chat: Chat): Candidate[] =>
+    chat.kind !== 'group' ? [] : chat.accounts.filter((account) => account !== this.me)
+      .map((account) => ({ account, label: `@${this.profiles[account]?.name || account.slice(0, 5)}` }))
   chatAvatar = (chat: Chat): string => (chat.peer ? this.avatar(chat.peer) : chat.avatar)
 
   say(text: string) {
@@ -157,7 +176,12 @@ export class App {
       window.splinceDesktop.onDeepLink((url) => {
         location.hash = url.replace(/^splince:\/*/, '').replace(/^#?/, '#')
       })
-    await this.#open()
+    try {
+      await this.#open()
+    } catch (error) {
+      console.error('splince:', error)
+      this.phase = 'failed'
+    }
   }
 
   async #open(passphrase?: string) {
@@ -187,7 +211,13 @@ export class App {
     location.replace('/')
   }
 
-  async #enter(session: Session) {
+  showAllNotes = () => (this.notes = releases)
+  closeNotes() {
+    this.notes = []
+    this.saveSettings({ seenVersion: __VERSION__ })
+  }
+
+  async #enter(session: Session, isNew = false) {
     this.session = session
     this.me = session.engine.me
     this.hasLock = !!(await session.vessel.read())?.wrapped
@@ -205,6 +235,9 @@ export class App {
       void this.#refreshPush().catch(() => {})
     }
     await this.#reload()
+    // People who are new have missed nothing.
+    if (isNew) this.saveSettings({ seenVersion: __VERSION__ })
+    else this.notes = releasesSince(this.settings.seenVersion ?? '1.0.0')
     this.phase = 'ready'
     session.net.connect()
     void navigator.storage?.persist?.()
@@ -237,12 +270,12 @@ export class App {
   async createIdentity(name: string, invite?: string) {
     const session = await this.#register(newPhrase(), invite)
     await session.engine.setProfile({ name: name.trim(), avatar: '' })
-    await this.#enter(session)
+    await this.#enter(session, true)
   }
 
   async recover(phrase: string) {
     this.saveSettings({ phraseSaved: true })
-    await this.#enter(await this.#register(phrase))
+    await this.#enter(await this.#register(phrase), true)
   }
 
   async acceptLink(contents: LinkPackage, onProgress: (fraction: number) => void) {
@@ -250,7 +283,7 @@ export class App {
     this.saveSettings({ phraseSaved: true })
     if (contents.history)
       await session.engine.downloadHistory(contents.history, onProgress).catch((error) => console.warn(error))
-    await this.#enter(session)
+    await this.#enter(session, true)
   }
   requestLink = () => new LinkRequest()
 
@@ -455,21 +488,73 @@ export class App {
     await this.session!.engine.sendEphemeral(group, { t: 'typing', on }).catch(() => {})
   }
 
-  async sendFiles(chat: ChatId, files: Prepared[], text: string, reply?: string) {
+  /** Deletes a chat and moves on from it: what is left of an open one would look as if nothing happened. */
+  async deleteChat({ id }: Chat, leave: boolean) {
+    await this.attempt(async () => {
+      await this.session!.engine.deleteChat(id, leave)
+      if (this.open === id) this.close()
+    })
+  }
+
+  /** Passes a message on. Files are uploaded anew, so the server cannot tell that they are the same. */
+  async forward({ id }: Message, chats: ChatId[]) {
+    await this.attempt(async () => {
+      const { db, engine } = this.session!
+      const body = (await db.message(id))?.body
+      if (body?.t === 'text') for (const chat of chats) await engine.send(chat, { text: body.text, forwarded: true })
+      if (body?.t !== 'files') return
+      const files: Prepared[] = []
+      for (const file of body.files) {
+        const { name, mime, width, height, duration, preview, wave } = file
+        const blob = new Blob([await this.fileBytes(file)], { type: safeType(mime) })
+        files.push({ blob, info: { name, mime, width, height, duration, preview, wave } })
+      }
+      for (const chat of chats) await this.sendFiles(chat, files, body.text, { forwarded: true })
+    })
+  }
+
+  /** Fetches a view-once file and gives it up on this device before it is shown. */
+  async openOnce({ id, body }: Message, onProgress: (fraction: number) => void): Promise<string | undefined> {
+    if (body.t !== 'once' || !body.file) return
+    const { file } = body
+    const { net, engine } = this.session!
+    let bytes
+    try {
+      bytes = await download(net, file, onProgress)
+    } catch (error) {
+      return void this.say(this.t(error instanceof Offline ? 'noServer' : 'fileGone'))
+    }
+    if (await this.attempt(() => engine.markOpened(id))) return URL.createObjectURL(new Blob([bytes], { type: safeType(file.mime) }))
+  }
+
+  /** While a view-once file is on screen: keeps it out of captures where the system allows that. */
+  guard(url: string): () => void {
+    window.splinceDesktop?.setContentProtection(true)
+    return () => {
+      URL.revokeObjectURL(url)
+      window.splinceDesktop?.setContentProtection(this.settings.contentProtection)
+    }
+  }
+
+  async sendFiles(chat: ChatId, files: Prepared[], text: string, extra: Extra = {}) {
     const limit = this.config?.maxFileBytes ?? Infinity
     if (files.some((file) => file.blob.size > limit))
       return this.say(this.t('fileTooBig', { size: formatSize(limit, this.language) }))
     const key = `${chat}/${Date.now()}`
     this.uploads[key] = 0
+    const { once, ...rest } = extra
     await this.attempt(async () => {
       const { net, db, engine } = this.session!
       const done: FileRef[] = []
       for (const [index, { blob, info }] of files.entries()) {
         const uploaded = await upload(net, blob, (part) => (this.uploads[key] = (index + part) / files.length))
-        await db.keepMedia(uploaded.blob, new Uint8Array(await blob.arrayBuffer())).catch(() => {})
+        if (!once) await db.keepMedia(uploaded.blob, new Uint8Array(await blob.arrayBuffer())).catch(() => {})
         done.push({ ...info, ...uploaded })
       }
-      await engine.send(chat, { text, files: done, ...(reply ? { reply } : {}) })
+      if (!once) return void (await engine.send(chat, { text, files: done, ...rest }))
+      const { preview: _, ...file } = done[0]!
+      await engine.send(chat, { text: '', once: file })
+      if (text) await engine.send(chat, { text, ...rest })
     })
     delete this.uploads[key]
   }

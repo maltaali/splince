@@ -44,12 +44,13 @@ Background: [architecture](docs/architecture.md), [security](docs/security.md), 
 
 ## Where new things go
 
-- *View-once media*: a flag on `FileContent`; the receiver deletes the file and its cache entry after opening.
 - *Channels or communities*: a list of group ids shared in a parent group's settings. The server needs nothing new.
 - *A new operation*: type in `shared/protocol.ts`, handler in `server/src/ops.ts`, a call through `Network.call`.
 - *A new setting*: `Preferences` in `model.ts` if it follows the person, `LocalSettings` in `app.svelte.ts` if it belongs to the device.
 
 ## Releases
 
-Raise `version` in `web/package.json` (names the offline cache) and `desktop/package.json`, then push a tag such as `v1.1.0`.
+Describe the version for users in `web/src/lib/releases.ts`, in both languages; the app shows it once after the update and
+keeps it under About. Set its `date` on the day of the release.
+Raise `version` in `web/package.json` (names the offline cache) and in the other `package.json` files, then push a tag such as `v1.1.0`.
 The release workflow publishes the container image and the apps.

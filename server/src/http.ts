@@ -5,7 +5,7 @@ import { WebSocketServer } from 'ws'
 import type { ErrorCode } from '../../shared/protocol.ts'
 import type { Config } from './config.ts'
 import { ApiError } from './errors.ts'
-import { addressKey } from './limits.ts'
+import { addressTag } from './limits.ts'
 import type { Services } from './ops.ts'
 import { ANONYMOUS_BYTES, Connection } from './realtime.ts'
 import type { Dispatch } from './realtime.ts'
@@ -147,7 +147,7 @@ function addressOf(req: IncomingMessage, { trustProxy }: Config): string {
   const header = trustProxy === 'cloudflare' ? req.headers['cf-connecting-ip'] : trustProxy === 'forwarded' ? req.headers['x-forwarded-for'] : ''
   // Only the last entry was written by our own proxy; the client can make up the others.
   const forwarded = String(header ?? '').split(',').at(-1)?.trim()
-  return addressKey(forwarded || (req.socket.remoteAddress ?? ''))
+  return addressTag(forwarded || (req.socket.remoteAddress ?? ''))
 }
 
 const cameUnencrypted = (req: IncomingMessage, { publicUrl, trustProxy }: Config): boolean =>

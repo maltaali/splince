@@ -64,7 +64,17 @@ async function receivePush({ t }: PushPayload) {
   // visible notification for every push, so make sure there is one.
   const windows = await self.clients.matchAll({ type: 'window' })
   if (!windows.length && !(await self.registration.getNotifications()).length)
-    await showNotice(self.registration, generic)
+    await showNothing()
+}
+
+/**
+ * For messages the user does not want to be told about, such as those in a group set to mentions
+ * only. A push without any notification can cost the permission, so one appears and goes at once.
+ */
+async function showNothing() {
+  const tag = 'splince-quiet'
+  await self.registration.showNotification('Splince', { tag, silent: true, icon: '/icons/icon-192.png', badge: '/icons/badge.png', data: { chat: '' } })
+  for (const notification of await self.registration.getNotifications({ tag })) notification.close()
 }
 
 /** Returns what to show, or null if the app is locked or signed out. */

@@ -38,7 +38,7 @@ export async function describeAlerts(engine: Engine, alerts: Alert[], language: 
     let body = generic
     if (previews === 'full' && message && !call) {
       const text = 'text' in message.body ? message.body.text : ''
-      body = (chat.kind === 'group' ? `${sender}: ` : '') + (text.slice(0, 180) || translate(language, 'file'))
+      body = (chat.kind === 'group' ? `${sender}: ` : '') + (text.slice(0, 180) || translate(language, message.body.t === 'once' ? 'once' : 'file'))
     }
     notices.push({ title, body, chat: id, call })
   }

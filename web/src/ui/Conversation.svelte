@@ -1,13 +1,14 @@
 <script lang="ts">
   import { quintOut } from 'svelte/easing'
   import { fade, slide } from 'svelte/transition'
-  import type { FileRef, Message } from '../core/model.ts'
-  import { app, t } from '../lib/app.svelte.ts'
+  import type { FileRef, Mentions, Message } from '../core/model.ts'
+  import { app, type Extra, t } from '../lib/app.svelte.ts'
   import { formatDay } from '../lib/format.ts'
   import type { Prepared } from '../lib/media.ts'
   import { formatId } from '../core/identity.ts'
   import Avatar from './Avatar.svelte'
   import Composer from './Composer.svelte'
+  import Forward from './Forward.svelte'
   import Icon from './Icon.svelte'
   import MediaViewer from './MediaViewer.svelte'
   import MessageRow from './MessageRow.svelte'
@@ -26,7 +27,8 @@
   let reply = $state.raw<Message | null>(null)
   let editing = $state.raw<Message | null>(null)
   let deleting = $state.raw<Message | null>(null)
-  let viewing = $state.raw<FileRef | null>(null)
+  let viewing = $state.raw<{ file: FileRef; once?: string } | null>(null)
+  let forwarding = $state.raw<Message | null>(null)
   let away = $state(false)
   /** At the very end, new content must push the rest up; anywhere else it must not move anything. */
   let pinned = $state(true)
@@ -44,7 +46,7 @@
     if (typing.length) return typing.length > 1 ? t('typingMany', { n: typing.length }) : chat.kind === 'group' ? `${app.name(typing[0])} ${t('typing')}` : t('typing')
     if (inVoice.length) return t('inRoom', { n: inVoice.length })
     if (chat.kind === 'group') return chat.accounts.map(app.name).join(', ')
-    return chat.peer ? formatId(chat.peer).slice(0, 11) + '…' : ''
+    return (chat.peer && app.profiles[chat.peer]?.bio) || ''
   })
 
   $effect(() => {
@@ -76,17 +78,17 @@
     element?.classList.add('flash')
   }
 
-  async function send(text: string, files: Prepared[]) {
-    const quoted = reply?.id
+  async function send(text: string, files: Prepared[], more: Extra) {
+    const extra = { ...more, ...(reply ? { reply: reply.id } : {}) }
     reply = null
     toEnd()
-    if (files.length) return app.sendFiles(id, files, text, quoted)
-    await app.attempt(() => app.session!.engine.send(id, { text, ...(quoted ? { reply: quoted } : {}) }))
+    if (files.length) return app.sendFiles(id, files, text, extra)
+    await app.attempt(() => app.session!.engine.send(id, { text, ...extra, once: undefined }))
   }
-  async function saveEdit(text: string) {
+  async function saveEdit(text: string, mentions?: Mentions) {
     const target = editing!
     editing = null
-    if ('text' in target.body && target.body.text !== text) await app.attempt(() => app.session!.engine.edit(target.id, text))
+    if ('text' in target.body && target.body.text !== text) await app.attempt(() => app.session!.engine.edit(target.id, text, mentions))
   }
   function editLast() {
     const last = messages.findLast((message) => message.sender === app.me && message.body.t === 'text')
@@ -138,7 +140,7 @@
             {#if message.id === firstUnread}<p class="label unread"><span>{t('unreadMessages')}</span></p>{/if}
             <MessageRow {message} {chat} first={startsRun(message, previous)} last={!next || startsRun(next, message)} final={!next}
               onreply={() => { reply = message; editing = null; composer?.focus() }} onedit={() => { editing = message; reply = null }}
-              ondelete={() => (deleting = message)} onjump={jump} onview={(file) => (viewing = file)} />
+              ondelete={() => (deleting = message)} onjump={jump} onview={(file, once) => (viewing = { file, ...(once ? { once } : {}) })} onforward={() => (forwarding = message)} />
           </div>
         {:else}<p class="muted hello">{chat.state === 'active' && chat.kind !== 'self' ? t('firstMessage') : ''}</p>{/each}
         {#each uploads as [key, part] (key)}
@@ -176,7 +178,8 @@
     </div>
   </Sheet>
 {/if}
-{#if viewing}<MediaViewer file={viewing} onclose={() => (viewing = null)} />{/if}
+{#if viewing}<MediaViewer {...viewing} onclose={() => (viewing = null)} />{/if}
+{#if forwarding}<Forward message={forwarding} onclose={() => (forwarding = null)} />{/if}
 
 <style>
   .conversation { height: 100%; display: flex; flex-direction: column; position: relative; }

@@ -34,14 +34,14 @@
   dialog { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; border: 0; background: none; color: inherit; display: grid; place-items: end center; overflow: hidden; }
   dialog::backdrop { background: none; }
   .shade { position: absolute; inset: 0; background: rgb(19 20 18 / .5); }
-  .sheet { position: relative; width: 100%; max-height: calc(100% - 40px); background: var(--paper); display: flex; flex-direction: column; border-radius: 14px 14px 0 0; overflow: hidden; box-shadow: 0 40px 80px -30px rgb(0 0 0 / .55); }
+  .sheet { position: relative; width: 100%; max-height: calc(100% - 40px); background: var(--paper); display: flex; flex-direction: column; border-radius: var(--r-sheet) var(--r-sheet) 0 0; overflow: hidden; box-shadow: 0 40px 80px -30px rgb(0 0 0 / .55); }
   .grip { padding: 10px; touch-action: none; }
-  .grip i { display: block; width: 36px; height: 3px; margin: auto; background: var(--line); }
+  .grip i { display: block; width: 36px; height: 4px; margin: auto; border-radius: var(--pill); background: var(--line); }
   h2 { padding: 6px var(--s5) var(--s3); }
   .body { padding: 0 var(--s5) max(var(--s5), env(safe-area-inset-bottom)); }
   @media (min-width: 700px) {
     dialog { place-items: center; }
-    .sheet { width: 420px; border-radius: var(--r); }
+    .sheet { width: 420px; border-radius: var(--r-sheet); }
     .grip { display: none; }
     h2 { padding-top: var(--s5); }
     .body { padding-top: 4px; }

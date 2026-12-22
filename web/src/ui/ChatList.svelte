@@ -57,6 +57,12 @@
     ]
   }
 
+  // The arguments hold on to the chat: what the dialog derives from `removing` is gone once it closes.
+  const remove = (chat: Chat, leave: boolean) => {
+    removing = null
+    void app.deleteChat(chat, leave)
+  }
+
   let press: ReturnType<typeof setTimeout>
   let pressed = false
   const down = (event: PointerEvent, chat: Chat) => {
@@ -89,6 +95,7 @@
         {#if typing.length}<span class="typing"><Strands level={0.9} height={14} weight={1.5} speed={2} /></span><span class="sr">{t('typing')}</span>
         {:else}<span class={['ellipsis muted', { fresh: chat.unread > 0 }]}>{previewText(chat)}</span>{/if}
         {#if voice}<span class="eq" aria-label={t('voiceRoom')}><i></i><i></i><i></i></span>{/if}
+        {#if chat.unread && chat.mentioned}<span class="count at mono" role="img" aria-label={t('mentioned')} title={t('mentioned')}>@</span>{/if}
         {#if chat.unread}<span class={['count mono', { quiet: prefs.muted }]}>{chat.unread > 99 ? '99+' : chat.unread}</span>{/if}
       </span>
     </span>
@@ -148,7 +155,7 @@
   {const leaving = $derived(chat.kind === 'group' && chat.state !== 'left')}
   <Sheet title={t(leaving ? 'leaveGroup' : 'deleteChat')} onclose={() => (removing = null)}>
     <p class="muted" style="margin-bottom:24px">{t(leaving ? 'leaveGroupNote' : 'deleteChatNote')}</p>
-    <button class="btn danger wide" onclick={() => { removing = null; void app.attempt(() => app.session!.engine.deleteChat(chat.id, leaving)) }}>{t(leaving ? 'leaveGroup' : 'deleteChat')}</button>
+    <button class="btn danger wide" onclick={() => remove(chat, leaving)}>{t(leaving ? 'leaveGroup' : 'deleteChat')}</button>
   </Sheet>
 {/if}
 
@@ -175,6 +182,7 @@
   .fresh { color: var(--ink); font-weight: 500; }
   .typing { flex: 1; max-width: 90px; margin-right: auto; }
   .count { margin-left: auto; min-width: 22px; padding: 1px 6px; border-radius: var(--pill); background: var(--yellow); color: var(--on-yellow); font-size: 12px; text-align: center; animation: pop .35s cubic-bezier(.34, 1.56, .64, 1); }
+  .at + .count { margin-left: 0; }
   .quiet { background: var(--line); color: var(--ink); }
   .self { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: var(--ink); color: var(--paper); flex: none; }
   .eq { display: inline-flex; gap: 2px; align-items: center; height: 14px; }

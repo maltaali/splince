@@ -13,6 +13,8 @@
   import Strands from './Strands.svelte'
   import VoiceBar from './VoiceBar.svelte'
   import Welcome from './Welcome.svelte'
+  import Broken from './Broken.svelte'
+  import WhatsNew from './WhatsNew.svelte'
 
   const desktop = window.splinceDesktop?.platform
   const slide = (_: Element, { from }: { from: number }) => ({
@@ -45,6 +47,8 @@
   {#if desktop}<div class="titlebar"></div>{/if}
   {#if app.phase === 'loading'}
     <div class="splash"><Mark size={72} draw /></div>
+  {:else if app.phase === 'failed'}
+    <Broken />
   {:else if app.phase === 'welcome'}
     <Welcome />
   {:else if app.phase === 'locked'}
@@ -72,6 +76,7 @@
     </div>
     <VoiceBar />
     <IncomingCall />
+    {#if app.notes.length}<WhatsNew list={app.notes} onclose={() => app.closeNotes()} />{/if}
   {/if}
   {#if app.toast}
     {#key app.toast.id}

@@ -14,7 +14,7 @@ import {
   type ServerPush,
 } from '../../../shared/protocol.ts'
 import { type Buf, b64, concat, random, randomId, text as decodeText, unb64, utf8 } from './bytes.ts'
-import { readContent } from './content.ts'
+import { cleanName, readContent } from './content.ts'
 import type { Batch, Database } from './db.ts'
 import { compress, decompress, download, type Uploaded, upload } from './files.ts'
 import {
@@ -23,8 +23,8 @@ import {
 } from './identity.ts'
 import { Group, Identity, inspect_key_package, welcome_references } from './mls/pkg/mls.js'
 import type {
-  Alert, Chat, ChatId, ChatPrefs, Contact, Content, Ephemeral, FileContent, GroupRecord, Message,
-  Notice, OutboxItem, Preferences, Preview, Profile, VisibleContent,
+  Alert, Chat, ChatId, ChatPrefs, Contact, Content, Ephemeral, FileContent, FileRef, GroupRecord,
+  Mentions, Message, Notice, OutboxItem, Preferences, Preview, Profile, VisibleContent,
 } from './model.ts'
 import { type Network, Offline, ServerError } from './net.ts'
 import {
@@ -89,7 +89,7 @@ export class ActionError extends Error {
 
 /** Counts towards having lost track of a group; anything else is merely somebody's bad message. */
 class Undecryptable extends Error {}
-/** An invitation from someone the user has blocked. */
+/** An invitation from someone the user has blocked or does not want to hear from. */
 class Unwanted extends Error {}
 
 /** Everything one locked step reads and writes. */
@@ -487,7 +487,7 @@ export class Engine {
             ? { n: 'left', who: gone.account }
             : { n: 'removed', by: gone.by, who: gone.account },
         )
-      if (next.name !== old.name) notices.push({ n: 'renamed', by, name: next.name })
+      if (next.name !== old.name) notices.push({ n: 'renamed', by, name: cleanName(next.name) })
       if (next.avatar !== old.avatar) notices.push({ n: 'avatar', by })
       if (`${next.admins}` !== `${old.admins}`) notices.push({ n: 'admins', by })
     } else if (chat.kind === 'direct' && removed.length) {
@@ -501,7 +501,7 @@ export class Engine {
   }
 
   #mirror(chat: Chat, meta: GroupMeta, members: Member[]) {
-    chat.name = meta.name
+    chat.name = cleanName(meta.name)
     chat.avatar = meta.avatar
     chat.timer = meta.timer
     chat.admins = meta.admins
@@ -541,23 +541,32 @@ export class Engine {
     if (!sender) throw new Error('unknown sender')
     const content = readContent(incoming.body)
     const mine = sender === this.me
-    if (chat.kind === 'direct' && !mine && step.vault.contact(sender).blocked) return false
+    if (chat.kind === 'direct' && !mine) {
+      if (step.vault.contact(sender).blocked) return false
+      chat.heard = event.group
+    }
 
     switch (content.t) {
       case 'text':
-      case 'files': {
+      case 'files':
+      case 'once': {
         if (await this.#message(step, content.id)) return false
         const message = this.#toMessage(chat, sender, content, event.ts)
         message.group = event.group
         message.seq = event.seq
         message.state = 'sent'
+        // Sent from another device of ours: only the others may open it.
+        if (mine && message.body.t === 'once') message.body.file = null
         if (message.expires && message.expires <= Date.now()) return false
         this.#putMessage(step, message)
         this.#setLast(chat, message)
         const read = step.vault.get(`read/${chat.id}`) ?? 0
         if (!mine && event.ts > read) {
           chat.unread++
-          if (!step.vault.chatPrefs(chat.id).muted)
+          const { muted, mentionsOnly } = step.vault.chatPrefs(chat.id)
+          const meant = await this.#meansMe(step, message)
+          if (meant) chat.mentioned = true
+          if (!muted && (meant || chat.kind !== 'group' || !mentionsOnly))
             step.alerts.push({
               chat: chat.id, message: message.id,
               kind: chat.state === 'request' ? 'request' : 'message',
@@ -573,13 +582,14 @@ export class Engine {
           return false
         message.body = { ...message.body, text: content.text }
         message.edited = true
+        setMentions(message, content.mentions)
         this.#putMessage(step, message)
         if (chat.last?.id === message.id) chat.last = previewOf(message)
         return false
       }
       case 'delete': {
         const message = await this.#message(step, content.id)
-        if (message?.chat !== chat.id || (message.body.t !== 'text' && message.body.t !== 'files')) return false
+        if (message?.chat !== chat.id || !isWritten(message)) return false
         if (message.sender !== sender && !record.meta.admins.includes(sender)) return false
         this.#deleteEverywhere(step, chat, message)
         return false
@@ -591,6 +601,15 @@ export class Engine {
         this.#putMessage(step, message)
         return false
       }
+      case 'opened': {
+        const message = await this.#message(step, content.id)
+        if (message?.chat !== chat.id || message.body.t !== 'once' || message.sender === sender) return false
+        const { opened } = message.body
+        if (opened.includes(sender)) return false
+        message.body = { ...message.body, opened: [...opened, sender], ...(mine ? { file: null } : {}) }
+        this.#putMessage(step, message)
+        return false
+      }
       case 'marks': {
         const marks = ((chat.marks[event.group] ??= {})[sender] ??= { d: 0, r: 0 })
         const limit = (value: number) => Math.min(value, event.seq)
@@ -599,7 +618,7 @@ export class Engine {
         return false
       }
       case 'profile': {
-        step.profiles[sender] = { name: content.name, avatar: content.avatar }
+        step.profiles[sender] = { name: content.name, avatar: content.avatar, ...(content.bio ? { bio: content.bio } : {}) }
         step.change.profiles = true
         return false
       }
@@ -642,13 +661,21 @@ export class Engine {
     return {
       id: content.id, chat: chat.id, group: null, seq: null, ts, sender, state: 'pending',
       body:
-        content.t === 'text'
-          ? { t: 'text', text: content.text }
-          : { t: 'files', files: content.files, text: content.text },
-      ...(content.reply ? { reply: content.reply } : {}),
+        content.t === 'text' ? { t: 'text', text: content.text }
+        : content.t === 'files' ? { t: 'files', files: content.files, text: content.text }
+        : { t: 'once', file: content.file, kind: onceKind(content.file), opened: [] },
+      ...(content.t !== 'once' && content.reply ? { reply: content.reply } : {}),
+      ...(content.t !== 'once' && content.forwarded ? { forwarded: true } : {}),
+      ...(content.t !== 'once' && content.mentions ? { mentions: content.mentions } : {}),
       ...(ttl > 0 ? { expires: ts + ttl * 1000 } : {}),
       reactions: {},
     }
+  }
+
+  /** Whether a message mentions us or answers something we wrote. */
+  async #meansMe(step: Step, { mentions, reply }: Message): Promise<boolean> {
+    if (mentions?.[this.me]) return true
+    return !!reply && (await this.#message(step, reply))?.sender === this.me
   }
 
   #react(message: Message, account: AccountId, emoji: string) {
@@ -664,6 +691,8 @@ export class Engine {
     message.body = { t: 'deleted' }
     message.reactions = {}
     delete message.reply
+    delete message.forwarded
+    delete message.mentions
     delete message.edited
     this.#putMessage(step, message)
     if (chat.last?.id === message.id) chat.last = previewOf(message)
@@ -738,6 +767,11 @@ export class Engine {
       (peer ? step.vault.contact(peer).accepted : step.vault.get(`group/${id}`)?.accepted) ||
       (!peer && !!by && step.vault.contact(by).accepted)
 
+    // Known groups come through here again when a device rejoins them.
+    const stranger = peer ?? by
+    if (!accepted && stranger && !step.vault.get(`group/${id}`) && !(await this.#mayWrite(step, stranger)))
+      throw new Unwanted('not expected')
+
     const record: GroupRecord = {
       id, chat: chatId, version: '', seq, lastCommit: seq, epoch: -1, meta, members: [],
       ephemeral: [], pending: null, greet: true, broken: false, marks: { delivered: 0, read: 0 },
@@ -756,6 +790,15 @@ export class Engine {
     if (accepted) step.after.push(() => this.#background(this.#greet(id)))
     if (!accepted && meta.kind === 'group' && by)
       step.alerts.push({ chat: chatId, message: '', kind: 'request' })
+  }
+
+  /** Whether someone we have not accepted yet may ask to be, see `Preferences.reach`. */
+  async #mayWrite(step: Step, account: AccountId): Promise<boolean> {
+    const { reach } = step.vault.prefs
+    if (reach === 'everyone' || step.vault.contact(account).accepted) return true
+    return reach === 'groups' && (await this.db.chats()).some(
+      (chat) => chat.kind === 'group' && chat.state === 'active' && chat.accounts.includes(account),
+    )
   }
 
   #newChat(id: ChatId, kind: Chat['kind'], peer?: AccountId): Chat {
@@ -1096,16 +1139,20 @@ export class Engine {
     })
   }
 
-  /** The group a chat sends to. Two people writing first at the same moment create two groups. */
+  /**
+   * The group a chat sends to. Two people writing first at the same moment create two groups, and
+   * somebody who turned us away earlier has left theirs without a word: use the one they write to.
+   */
   async #preferredGroup(chat: Chat): Promise<GroupId | undefined> {
     const records = await Promise.all(chat.groups.map((id) => this.db.group(id)))
-    return records
+    const usable = records
       .filter((record) => {
         if (!record || record.broken) return false
         return !chat.peer || record.members.some((member) => member.account === chat.peer)
       })
       .map((record) => record!.id)
-      .sort()[0]
+      .sort()
+    return chat.heard && usable.includes(chat.heard) ? chat.heard : usable[0]
   }
 
   async #ensureGroup(chatId: ChatId): Promise<GroupId> {
@@ -1183,11 +1230,13 @@ export class Engine {
     await this.#step(async (step) => {
       step.batch.deleteOutbox(item.id!)
       const { content } = item
-      if (content.t !== 'text' && content.t !== 'files' && content.t !== 'call') return
+      if (!('id' in content) || !['text', 'files', 'once', 'call'].includes(content.t)) return
       const message = await this.#message(step, content.id)
       if (!message || message.state !== 'pending') return
       message.state = state
       if (at) {
+        // Sent, so it is no longer needed for another try.
+        if (message.body.t === 'once') message.body = { ...message.body, file: null }
         if (message.expires) message.expires += at.ts - message.ts
         message.group = at.group
         message.seq = at.seq
@@ -1205,19 +1254,21 @@ export class Engine {
   }
 
   async send(
-    chatId: ChatId, draft: { text: string; reply?: string } & Partial<Pick<FileContent, 'files'>>,
+    chatId: ChatId, draft: Pick<FileContent, 'text' | 'reply' | 'forwarded' | 'mentions'> & { files?: FileRef[]; once?: FileRef },
   ): Promise<string> {
     return this.#step(async (step) => {
       const chat = await this.#chat(step, chatId)
       if (!chat || chat.state === 'left') throw new ActionError('gone')
+      const basic = { id: randomId(), ...(chat.timer ? { ttl: chat.timer } : {}) }
       const common = {
-        id: randomId(), text: draft.text,
+        ...basic, text: draft.text,
         ...(draft.reply ? { reply: draft.reply } : {}),
-        ...(chat.timer ? { ttl: chat.timer } : {}),
+        ...(draft.forwarded ? { forwarded: true as const } : {}),
+        ...(draft.mentions ? { mentions: draft.mentions } : {}),
       }
-      const content: VisibleContent = draft.files?.length
-        ? { t: 'files', files: draft.files, ...common }
-        : { t: 'text', ...common }
+      const content: VisibleContent = draft.once
+        ? { t: 'once', file: draft.once, ...basic }
+        : draft.files?.length ? { t: 'files', files: draft.files, ...common } : { t: 'text', ...common }
       // Strictly after what is on screen, even if this device's clock is behind.
       const message = this.#toMessage(chat, this.me, content, Math.max(Date.now(), chat.ts + 1))
       this.#putMessage(step, message)
@@ -1234,26 +1285,45 @@ export class Engine {
     return this.#step(async (step) => {
       const message = await this.#message(step, messageId)
       if (message?.state !== 'failed') return
-      const { body, id, reply } = message
-      if (body.t !== 'text' && body.t !== 'files') return
+      const { body, id, reply, forwarded, mentions } = message
+      if (body.t !== 'text' && body.t !== 'files' && !(body.t === 'once' && body.file)) return
       const chat = await this.db.chat(message.chat)
       message.state = 'pending'
       this.#putMessage(step, message)
-      const common = { id, ...(reply ? { reply } : {}), ...(chat?.timer ? { ttl: chat.timer } : {}) }
-      this.#enqueue(step, message.chat, { ...body, ...common } as VisibleContent, 'message')
+      const basic = { id, ...(chat?.timer ? { ttl: chat.timer } : {}) }
+      const content: VisibleContent = body.t === 'once'
+        ? { t: 'once', file: body.file!, ...basic }
+        : { ...body, ...basic, ...(reply ? { reply } : {}), ...(forwarded ? { forwarded } : {}), ...(mentions ? { mentions } : {}) }
+      this.#enqueue(step, message.chat, content, 'message')
     })
   }
 
-  edit(messageId: string, text: string) {
+  /**
+   * Gives up a view-once file: afterwards nothing on this device can open it again. The caller has
+   * already downloaded it, so a failed download costs nothing and a crash cannot show it twice.
+   */
+  markOpened(messageId: string) {
+    return this.#step(async (step) => {
+      const message = await this.#message(step, messageId)
+      if (message?.body.t !== 'once' || !message.body.file || message.sender === this.me) return false
+      message.body = { ...message.body, file: null, opened: [...message.body.opened, this.me] }
+      this.#putMessage(step, message)
+      this.#enqueue(step, message.chat, { t: 'opened', id: messageId })
+      return true
+    })
+  }
+
+  edit(messageId: string, text: string, mentions?: Mentions) {
     return this.#step(async (step) => {
       const message = await this.#message(step, messageId)
       if (message?.sender !== this.me || (message.body.t !== 'text' && message.body.t !== 'files')) return
       message.body = { ...message.body, text }
       message.edited = true
+      setMentions(message, mentions)
       this.#putMessage(step, message)
       const chat = await this.#chat(step, message.chat)
       if (chat?.last?.id === messageId) chat.last = previewOf(message)
-      this.#enqueue(step, message.chat, { t: 'edit', id: messageId, text })
+      this.#enqueue(step, message.chat, { t: 'edit', id: messageId, text, ...(mentions ? { mentions } : {}) })
     })
   }
 
@@ -1317,6 +1387,7 @@ export class Engine {
       const current = await this.#chat(step, chatId)
       if (!current) return
       current.unread = 0
+      delete current.mentioned
       step.vault.set(`read/${chatId}`, Math.max(current.ts, read))
     })
     this.#sendMarksSoon(chatId)
@@ -1482,7 +1553,7 @@ export class Engine {
         step.change.messages.push({ chat: chatId, id: '' })
         return
       }
-      step.chats.set(chatId, { ...current, last: null, unread: 0 })
+      step.chats.set(chatId, { ...current, last: null, unread: 0, mentioned: false })
       step.change.messages.push({ chat: chatId, id: '' })
     })
   }
@@ -1572,6 +1643,7 @@ export class Engine {
         chat.unread = recent.filter(
           (message) => message.ts > read && message.sender !== this.me && message.body.t !== 'notice',
         ).length
+        if (!chat.unread) delete chat.mentioned
       } else if (kind === 'contact' || kind === 'group') {
         const chat = await this.#chat(step, kind === 'contact' ? `d:${id}` : `g:${id}`)
         const accepted =
@@ -1708,7 +1780,10 @@ export class Engine {
       v: 1,
       account: this.me,
       chats: await this.db.chats(),
-      messages: (await this.db.allMessages()).filter((message) => message.state === 'sent'),
+      messages: (await this.db.allMessages()).filter((message) => message.state === 'sent').map(
+        // A copy that can be opened later would be a second time.
+        (message) => (message.body.t === 'once' ? { ...message, body: { ...message.body, file: null } } : message),
+      ),
       profiles: await this.profiles(),
     }
     return compress(utf8(JSON.stringify(snapshot)))
@@ -1763,6 +1838,16 @@ const epochBytes = (epoch: number) => {
 
 const ephemeralStatement = (group: GroupId, epoch: number, body: string) =>
   `splince-ephemeral-v1\n${group}\n${epoch}\n${body}`
+
+const onceKind = ({ mime }: FileRef) =>
+  mime.startsWith('image/') ? 'photo' : mime.startsWith('video/') ? 'video' : 'voice'
+
+const isWritten = ({ body }: Message) => body.t === 'text' || body.t === 'files' || body.t === 'once'
+
+function setMentions(message: Message, mentions?: Mentions) {
+  if (mentions) message.mentions = mentions
+  else delete message.mentions
+}
 
 export function previewOf(message: Message): Preview {
   const { id, sender, body } = message

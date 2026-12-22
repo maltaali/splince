@@ -27,10 +27,10 @@
 </dialog>
 
 <style>
-  dialog { position: fixed; margin: 0; border: 1px solid var(--ink); border-radius: var(--r); background: var(--paper); color: var(--ink); box-shadow: 0 24px 50px -20px rgb(0 0 0 / .5); animation: open .22s cubic-bezier(.25, 1, .5, 1); }
+  dialog { position: fixed; margin: 0; border: 1px solid var(--ink); border-radius: calc(var(--r) + 4px); overflow: hidden; background: var(--paper); color: var(--ink); box-shadow: 0 24px 50px -20px rgb(0 0 0 / .5); animation: open .22s cubic-bezier(.25, 1, .5, 1); }
   dialog::backdrop { background: rgb(19 20 18 / .18); }
-  .menu { min-width: 220px; padding: 4px 0; }
-  button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 0 16px; font-weight: 500; }
+  .menu { min-width: 220px; padding: 5px; }
+  button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 0 12px; border-radius: calc(var(--r) - 1px); font-weight: 500; }
   button:hover, button:focus-visible { background: var(--ink); color: var(--paper); outline: none; }
   .danger { color: var(--red); }
   @keyframes open { from { opacity: 0; transform: scale(.92); } }

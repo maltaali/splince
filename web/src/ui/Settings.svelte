@@ -2,6 +2,7 @@
   import { fly } from 'svelte/transition'
   import type { ServerConfig } from '../../../shared/protocol.ts'
   import type { Preferences, Theme } from '../core/model.ts'
+  import { BIO_LENGTH } from '../core/content.ts'
   import { formatId } from '../core/identity.ts'
   import { app, formatSize, t } from '../lib/app.svelte.ts'
   import { formatTimer, TIMERS } from '../lib/format.ts'
@@ -93,6 +94,7 @@
           <button onclick={() => picker!.click()} aria-label={t('changePhoto')}><Avatar id={app.me} name={profile.name} image={profile.avatar} size={76} /></button>
           <div>
             <input class="name" value={profile.name} maxlength="40" aria-label={t('yourName')} onblur={(event) => { const name = event.currentTarget.value.trim(); if (name && name !== profile.name) void setProfile({ name }) }} onkeydown={(event) => event.key === 'Enter' && event.currentTarget.blur()} />
+            <input class="bio" value={profile.bio ?? ''} maxlength={BIO_LENGTH} placeholder={t('bio')} aria-label={t('bio')} onblur={(event) => { const bio = event.currentTarget.value.trim(); if (bio !== (profile.bio ?? '')) void setProfile({ bio }) }} onkeydown={(event) => event.key === 'Enter' && event.currentTarget.blur()} />
             <button class="mono id" onclick={async () => { await navigator.clipboard.writeText(formatId(app.me)); app.say(t('copied')) }}>{formatId(app.me)}</button>
             {#if profile.avatar}<button class="muted remove" onclick={() => setProfile({ avatar: '' })}>{t('removePhoto')}</button>{/if}
           </div>
@@ -114,6 +116,9 @@
             {#if !mine}<button class="btn small" onclick={() => (removing = entry.device)}>{t('removeDevice')}</button>{/if}</div>
         {/each}
       {:else if page === 'privacy'}
+        <h2 class="label">{t('reach')}</h2>
+        <div class="segments">{#each [['everyone', 'reachEveryone'], ['groups', 'reachGroups'], ['contacts', 'reachContacts']] as const as [value, label]}<button class={{ on: prefs.reach === value }} aria-pressed={prefs.reach === value} onclick={() => set({ reach: value })}>{t(label)}</button>{/each}</div>
+        <p class="muted note">{t(prefs.reach === 'everyone' ? 'reachNote' : 'reachLimitedNote')}</p>
         <Switch label={t('readReceipts')} note={t('readReceiptsNote')} checked={prefs.readReceipts} onchange={(readReceipts) => set({ readReceipts })} />
         <Switch label={t('typingIndicator')} checked={prefs.typing} onchange={(typing) => set({ typing })} />
         <Switch label={t('relayCalls')} note={t(app.config?.relay ? 'relayCallsNote' : 'relayMissing')} disabled={!app.config?.relay} checked={prefs.relayCalls && !!app.config?.relay} onchange={(relayCalls) => set({ relayCalls })} />
@@ -157,6 +162,7 @@
       {:else if page === 'about'}
         <div class="about"><Mark size={88} draw /><p>{t('aboutNote')}</p></div>
         <div class="row"><span class="grow">{t('version')}</span><span class="mono">{__VERSION__}</span></div>
+        <button class="row" onclick={app.showAllNotes}><span class="grow">{t('whatsNew')}</span><Icon name="right" size={18} /></button>
         <div class="row"><span class="grow">{t('server')}</span><span class="mono ellipsis">{app.session!.net.host}</span></div>
         {#if app.config}<div class="row"><span class="grow">{t('file')}</span><span class="mono">≤ {limits(app.config)}</span></div>{/if}
         <a class="row" href="https://github.com/maltaali/splince" target="_blank" rel="noreferrer noopener"><span class="grow">{t('sourceCode')}</span><span class="mono">AGPL-3.0</span></a>
@@ -192,10 +198,10 @@
   .body > :global(.row) { margin-top: -14px; } .body > * { flex: none; }
   .profile { display: flex; gap: 16px; align-items: center; padding-bottom: 14px; } .profile > div { flex: 1; min-width: 0; }
   .name { width: 100%; font: 700 24px/1.3 var(--font); letter-spacing: -.02em; border-bottom: 1px solid transparent; } .name:focus { border-color: var(--ink); outline: none; }
+  .bio { width: 100%; font-size: 14px; min-height: 28px; border-bottom: 1px solid transparent; } .bio:focus { border-color: var(--ink); outline: none; }
   .id { font-size: 11px; color: var(--ink-2); min-height: 28px; } .remove { font-size: 13px; min-height: 28px; }
   .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--yellow); }
   .words { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--line); list-style: none; } .words li { display: flex; gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--line); } .words li span { width: 20px; text-align: right; }
-  small { display: block; font-size: 13px; } .gap { height: 14px; } form { display: flex; flex-direction: column; gap: 14px; }
-  .segments { display: flex; border: 1px solid var(--ink); border-radius: var(--r); overflow: hidden; } .segments button { flex: 1; min-height: 44px; padding: 6px; text-align: center; font-weight: 500; font-size: 14px; line-height: 1.2; transition: background var(--t-fast), color var(--t-fast); } .segments button + button { border-left: 1px solid var(--ink); } .segments .on { background: var(--ink); color: var(--paper); box-shadow: inset 0 -3px var(--yellow); }
+  small { display: block; font-size: 13px; } .note { font-size: 13px; padding-bottom: 14px; } .gap { height: 14px; } form { display: flex; flex-direction: column; gap: 14px; }
   .about { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 16px; padding: 12px 12px 30px; } a.row { color: inherit; text-decoration: none; }
 </style>

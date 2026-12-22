@@ -17,20 +17,26 @@ stops opening later ones once the device has renewed it.
 ## What the server does see
 
 Which devices belong to which account, which devices share a group, when and roughly how much is sent, who is in a voice room, and IP
-addresses while connected. Splince writes no addresses or ids to its log. A reverse proxy or Cloudflare in front has its own view:
-it sees IP addresses and times, not content.
+addresses while connected. Splince writes no addresses or ids to its log. Addresses are kept in memory only, in scrambled form, to
+limit abuse. A reverse proxy or Cloudflare in front has its own view: it sees IP addresses and times, not content. Because it handles
+the encrypted web connection, it also belongs to those who deliver the web app, see below.
+
+Names, pictures and the words below a name travel only inside encrypted messages. The server has no profiles, so nobody can look one up.
+They go to people you write to and people whose request you accept, and in a group to its members. Whoever has only added your ID sees none of it.
 
 Messages are deleted from the server once every device has them, or after `RETENTION_DAYS`; files after the same period.
 
 ## Where the promises end
 
-- **The web app trusts the server that delivers it.** Whoever controls the server could deliver a changed app. The desktop app
+- **The web app trusts the server that delivers it.** Whoever controls the server, or a service such as Cloudflare in front of it, could deliver a changed app. The desktop app
   contains its own code and is the better choice when you do not run the server yourself.
 - **The twelve words are the identity.** Whoever has them can write as you and join your chats. There is no way to change them; destroy the
   identity and create a new one.
 - **An unlocked device is open.** Without the app lock, the key lies next to the data in the browser (in the system's key store on desktop).
   With the lock, data is only as safe as the passphrase. Message times and sizes stay visible in the browser's database, contacts and chats do not.
 - **Deletion for everyone and disappearing messages** depend on the other person's app. A screenshot or a changed app keeps them.
+- **View-once files** are given up by the receiving app before they are shown, and are left out of backups. A screenshot, a second
+  camera or a changed app can still keep them. Versions before 1.1.0 refuse them, so the receiver sees nothing there.
 - **Calls reveal IP addresses** to the other participants, unless "Hide IP address in calls" is on, which needs a relay. Finding a
   direct path asks a STUN server, by default Cloudflare's; `STUN_URLS` changes it.
 - **Group members have some power to disturb.** Members can stop the server from delivering to others and force them to rejoin. They cannot add,
@@ -47,7 +53,10 @@ Messages are deleted from the server once every device has them, or after `RETEN
 
 ## For operators
 
-- Backups contain `.env` with the relay and tunnel secrets, and are not encrypted. Store copies accordingly.
+- Keep the folder Splince runs from out of network shares. Whoever can write there can change the app everyone receives.
+- Releases are what desktop apps update to. Protect the GitHub account with two-factor authentication.
+- Backups contain `.env` with the relay and tunnel secrets, and are not encrypted. Store copies accordingly. Only the nightly copies of
+  `deploy/pm2.sh offsite` are encrypted; keep their key away from the server and from the place that holds the copies.
 - Images follow their latest version. Pin digests in `docker-compose.yml` if you prefer to review each one.
 - Desktop builds are only signed if you add certificates, see [desktop](../desktop). The updater then relies on GitHub alone.
 

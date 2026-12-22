@@ -1,3 +1,4 @@
+import { createHmac, randomBytes } from 'node:crypto'
 import type { Config } from './config.ts'
 import { ApiError } from './errors.ts'
 
@@ -29,6 +30,8 @@ const RULES = {
   /** Devices of other people added to groups. Each of them has to look at the invitation. */
   invite: [400, 1 / 10],
   ring: [20, 1 / 15],
+  /** Joining a call hands out relay credentials, which cost the operator traffic. */
+  relay: [30, 1 / 20],
   uploaded: [4 * 1024 ** 3, 64 * 1024],
   /** Bytes sent out for frames to a whole group, per device. */
   fanout: [64 * 1024 ** 2, 2 * 1024 ** 2],
@@ -79,6 +82,13 @@ export class RateLimiter {
     }
   }
 }
+
+/** Lives in memory only and is new after every start. */
+const ADDRESS_SECRET = randomBytes(32)
+
+/** What the limits remember of an address: enough to recognise it, not to read it. */
+export const addressTag = (ip: string): string =>
+  createHmac('sha256', ADDRESS_SECRET).update(addressKey(ip)).digest('base64url').slice(0, 22)
 
 /** One key per IPv4 address or IPv6 /64, the smallest block a single customer usually controls. */
 export function addressKey(ip: string): string {

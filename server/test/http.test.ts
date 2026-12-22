@@ -10,7 +10,7 @@ import { test } from 'node:test'
 import { WebSocket } from 'ws'
 import { LIMITS } from '../../shared/protocol.ts'
 import { loadConfig } from '../src/config.ts'
-import { addressKey } from '../src/limits.ts'
+import { addressKey, addressTag } from '../src/limits.ts'
 import { Client, b64, errorOf, groupOf, message, random, start } from './harness.ts'
 
 /** `fetch` normalises paths and refuses some headers, this does not. */
@@ -51,6 +51,8 @@ test('files survive a round trip and are readable by whoever knows the id', asyn
   assert.equal(await (await bob.blob('GET', `${blob}/1`)).text(), 'the end')
   assert.equal((await bob.blob('GET', `${blob}/2`)).status, 404)
   assert.equal((await bob.blob('GET', `${blob}/0`, null, 'x')).status, 401)
+  rmSync(join(server.dir, 'blobs'), { recursive: true })
+  assert.equal((await bob.blob('GET', `${blob}/0`)).status, 404) // restored without files
 })
 
 test('uploads respect every limit and leave nothing behind', async (t) => {
@@ -283,4 +285,10 @@ test('the command line starts, backs up while running and stops cleanly', async 
   child.kill('SIGTERM')
   assert.equal((await once(socket, 'close'))[0], 1001)
   assert.equal((await once(child, 'exit'))[0], 0)
+})
+
+test('addresses are only remembered in a form that cannot be read', () => {
+  assert.equal(addressTag('2001:db8::1'), addressTag('2001:db8::2'))
+  assert.notEqual(addressTag('10.0.0.1'), addressTag('10.0.0.2'))
+  assert.match(addressTag('10.0.0.1'), /^[\w-]{22}$/)
 })

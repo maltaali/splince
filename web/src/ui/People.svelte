@@ -28,5 +28,4 @@
 
 <style>
   p { padding: 14px 0; }
-  .box { width: 24px; height: 24px; border: 1px solid var(--ink); border-radius: 50%; display: grid; place-items: center; transition: background var(--t-fast); } .on { background: var(--ink); color: var(--yellow); }
 </style>
