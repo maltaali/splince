@@ -33,6 +33,9 @@ check_tools() {
   fi
   command -v pm2 >/dev/null || die "PM2 is not installed. Run: npm install -g pm2"
   command -v "$NODE" >/dev/null || die "Node.js is not installed."
+  # PM2 may find another version after a reboot, so it gets the full path.
+  NODE=$(command -v "$NODE")
+  export SPLINCE_NODE=$NODE
   local major
   major=$("$NODE" -p 'process.versions.node.split(".")[0]')
   ((major >= 24)) || die "Splince needs Node.js 24 or newer, this is $major. If other apps need the old version, install a second one and set SPLINCE_NODE to its path."
