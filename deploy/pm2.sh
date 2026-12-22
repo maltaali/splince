@@ -27,6 +27,10 @@ die() {
 setting() { [[ ! -f .env ]] || sed -n "s/^$1=//p" .env | tail -n 1; }
 
 check_tools() {
+  [[ $EUID -ne 0 ]] || die "Run this as the user whose PM2 runs your apps, without sudo."
+  if [[ ! -w . || (-e .env && ! (-r .env && -w .env)) ]]; then
+    die "Some files here belong to another user, probably because of sudo. Run: sudo chown -R \"\$(id -un):\$(id -gn)\" \"$PWD\""
+  fi
   command -v pm2 >/dev/null || die "PM2 is not installed. Run: npm install -g pm2"
   command -v "$NODE" >/dev/null || die "Node.js is not installed."
   local major
