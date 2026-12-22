@@ -132,9 +132,22 @@ değilse `pm2 startup` çalıştırıp yazdığı komutu uygula.
 | `./deploy/pm2.sh restore backups/dosya-adı.tar.gz` | Yedeği geri yükler |
 | `./deploy/pm2.sh close "Splince kimliği"` | Kötüye kullanan bir hesabı kalıcı olarak kapatır |
 
-**Kimler kaydolabilir?** `.env` dosyasındaki `REGISTRATION` belirler: `invite` (davet kodu olanlar), `open` (herkes) ya da `closed` (hiç kimse).
-Değiştirdikten sonra `pm2 restart splince` çalıştır. Herkese açarken `MIN_FREE_GB` (diskte her zaman boş kalacak yer) ve
-`FILE_RATE_MBIT` (dosyaların kullanabileceği en yüksek hız) değerlerini de ayarla; sınırlar [self-hosting.md](self-hosting.md#open-registration) dosyasında.
+#### Kaydı açmak ve kapatmak
+
+Kimlerin hesap açabileceğini `.env` dosyasındaki `REGISTRATION` satırı belirler. Homeserver'da `splince` klasöründe:
+
+| İstediğin | Komut |
+| --- | --- |
+| Herkese aç | `sed -i 's/^REGISTRATION=.*/REGISTRATION=open/' .env && pm2 restart splince` |
+| Yalnızca davet koduyla | `sed -i 's/^REGISTRATION=.*/REGISTRATION=invite/' .env && pm2 restart splince` |
+| Yeni hesaplara kapat | `sed -i 's/^REGISTRATION=.*/REGISTRATION=closed/' .env && pm2 restart splince` |
+| Davet kodunu gör | `grep INVITE_CODE .env` |
+
+Mevcut hesaplar üçünde de çalışmaya devam eder. Yeniden başlatma birkaç saniye sürer ve yalnızca Splince'i etkiler.
+Davet kodunu değiştirmek için `.env` içindeki `INVITE_CODE` satırını düzenleyip `pm2 restart splince` çalıştır.
+
+Herkese açıkken hesap başına sınırlar devreye girer. `MIN_FREE_GB` diskte her zaman boş kalacak yeri, `FILE_RATE_MBIT` dosyaların
+kullanabileceği en yüksek hızı belirler. Ayrıntılar: [self-hosting.md](self-hosting.md#open-registration).
 
 `pm2 scale` veya cluster modu kullanma: Splince tek süreç olarak çalışmalıdır.
 
